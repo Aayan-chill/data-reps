@@ -171,11 +171,6 @@ const ring = (p, size, from = p) => { const r = 44, c = 2 * Math.PI * r;
   return `<div class="ring" style="width:${size}px" role="img" aria-label="${Math.round(p)} percent of the course done"><svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="${r}"/><circle class="arc" cx="50" cy="50" r="${r}" stroke-dasharray="${c}" stroke-dashoffset="${c * (1 - from / 100)}" data-to="${c * (1 - Math.min(100, p) / 100)}"${p < .1 ? ' style="opacity:0"' : ''}/></svg><b>${Math.round(p)}<small>%</small></b></div>`; };
 const sweep = root => setTimeout(() => root.querySelectorAll('.arc').forEach(a => a.style.strokeDashoffset = a.dataset.to), 80);
 const meter = p => `<span class="meter"><i style="width:${Math.min(100, p)}%"></i></span>`;
-/* a quiet drawing for the card, one per track */
-const art = t => `<svg class="art" viewBox="0 0 220 150" aria-hidden="true">${{
-  sql: `<g class="a1"><rect x="10" y="14" width="200" height="122" rx="14"/></g><g class="a2"><rect x="26" y="32" width="38" height="8" rx="4"/><rect x="88" y="32" width="50" height="8" rx="4"/><rect x="162" y="32" width="30" height="8" rx="4"/></g><g class="a3"><rect x="18" y="74" width="184" height="26" rx="7"/></g><g class="a2"><rect x="26" y="57" width="46" height="7" rx="3.500"/><rect x="88" y="57" width="34" height="7" rx="3.500"/><rect x="162" y="57" width="22" height="7" rx="3.500"/><rect x="26" y="111" width="34" height="7" rx="3.500"/><rect x="88" y="111" width="44" height="7" rx="3.500"/><rect x="162" y="111" width="26" height="7" rx="3.500"/></g><g class="a4"><rect x="26" y="83" width="42" height="8" rx="4"/><rect x="88" y="83" width="56" height="8" rx="4"/><rect x="162" y="83" width="32" height="8" rx="4"/></g>`,
-  sheets: `<g class="a1"><rect x="10" y="14" width="200" height="122" rx="14"/></g><path class="al" d="M10 44h200M10 74h200M10 104h200M60 14v122M110 14v122M160 14v122"/><g class="a2"><rect x="70" y="25" width="26" height="7" rx="3.500"/><rect x="120" y="25" width="26" height="7" rx="3.500"/><rect x="170" y="25" width="26" height="7" rx="3.500"/><rect x="20" y="55" width="28" height="7" rx="3.500"/><rect x="20" y="85" width="22" height="7" rx="3.500"/><rect x="20" y="115" width="28" height="7" rx="3.500"/><rect x="82" y="55" width="18" height="7" rx="3.500"/><rect x="82" y="85" width="18" height="7" rx="3.500"/><rect x="132" y="55" width="18" height="7" rx="3.500"/></g><g class="a3"><rect x="110" y="74" width="50" height="30" rx="3"/></g><path class="as" d="M110 74h50v30h-50z"/><g class="a4"><rect x="122" y="85" width="26" height="8" rx="4"/><rect x="156" y="100" width="8" height="8" rx="2"/></g>`
-}[t]}</svg>`;
 /* bottom bar of a lesson: feedback on top, one main button */
 function foot(host, btns, o = {}) {
   host.className = 'foot ' + (o.tone || '');
@@ -330,19 +325,22 @@ const isFocus = r => /^(lesson-|review|query)/.test(r);
 const page = html => { app.innerHTML = `<div class="page">${html}</div>`; sweep(app); };
 const state = l => lessonDone(l) ? 'done' : l === next() ? 'now' : lessonScore(l) ? 'half' : '';
 const lessonRow = (l, o = {}) => { const s = state(l); return `<li class="${s}"><a href="#lesson-${l.id}"><span class="node">${s === 'done' ? icon('check') : ''}</span><span><strong>${esc(l.t)}</strong>${o.sub ? `<small>${o.sub}</small>` : ''}</span><small>${s === 'done' ? 'Done' : l.min + ' min'}</small></a></li>`; };
-const SHORT = 'Mo Tu We Th Fr Sa Su'.split(' ');
+const CLOTH = { sql: ['green', 194], psql: ['ox', 186], sheet: ['mustard', 204], xl: ['slate', 192] };   // colour and height of each book
 const PAGES = {
   home() {
-    const nx = next(), d = today(), st = streak(), rv = due().length, t = nx && trackOf(nx.id), S = schedule(), begun = totalXP() > 0, intro = nx && t.intro.includes(nx.id);
-    const mon = new Date(); mon.setHours(12, 0, 0, 0); mon.setDate(mon.getDate() - (mon.getDay() + 6) % 7);
-    page(`<header class="hello"><div>${begun ? `<h1>Today</h1><p>${dmy(new Date(), { weekday: 'long', day: 'numeric', month: 'long' })}</p>` : '<h1>Learn SQL, Sheets and Excel by doing</h1><p>No experience needed. Short lessons, then real practice that checks your answer. Free, no sign-up.</p>'}</div>${begun ? `<div class="stats"><span class="${st ? 'on' : ''}" title="Days in a row">${flame}<b>${st}</b><span class="sr">days in a row</span></span><span class="on2" title="Points today">${bolt}<b>${d.x || 0}</b><span class="sr">points today</span></span></div>` : ''}</header>
-    <div class="cols"><div>${nx ? `<a class="hero" href="#lesson-${nx.id}"><span class="where">${esc(t.name)} <i>${ORDER.indexOf(nx.id) + 1} of ${ORDER.length}</i></span>${art(LOOK[t.id][1])}<strong>${esc(nx.t)}</strong><span class="why">${fmt(nx.why)}</span><span class="cta">${begun ? 'Continue' : 'Start'}<small>${nx.min} min</small></span></a>` : `<a class="hero" href="#query"><span class="where">All lessons done</span>${art('sql')}<strong>Ask the practice database your own questions</strong><span class="cta">Open</span></a>`}${intro ? '<button class="plain skip" id="skip">I know the basics. Skip the introduction</button>' : ''}
-    ${rv ? `<a class="line" href="#review">${icon('review')}<span><strong>Review ${rv} question${rv > 1 ? 's' : ''}</strong><small>Before you forget them</small></span>${icon('go')}</a>` : ''}</div>
-    <div class="side2"><a class="ready" href="#progress">${ring(percent(), 92)}<span><strong>${doneIn(ORDER)} of ${ORDER.length} lessons</strong><small>${S.rem.length ? 'Finished around ' + dmy(S.last) + ' at your pace' : 'You finished the course'}</small></span></a>
-    <div class="week" role="img" aria-label="Practice this week">${SHORT.map((n, i) => { const k = iso(new Date(+mon + i * DAY)), on = docs['d.' + k]?.x; return `<span class="${on ? 'on' : ''} ${k === iso() ? 'today' : ''}"><i>${on ? icon('check') : ''}</i>${n}</span>`; }).join('')}</div>
-    <a class="line sign" href="#account">${icon('cloud')}<span><strong>${me ? 'Synced across your devices' : 'Sync across your devices'}</strong><small>${me ? 'Logged in as ' + esc(me.name) : 'Optional. Log in and your progress follows you'}</small></span>${icon('go')}</a></div></div>
-    <section><h2>The course</h2><ul class="tracks">${TRACKS.map(t => { const n = doneIn(t.ids); return `<li><a href="#track-${t.id}"><span class="tile">${icon(LOOK[t.id][0])}</span><span><strong>${esc(t.name)}</strong>${meter(n / t.ids.length * 100)}</span><small>${n}/${t.ids.length}</small></a></li>`; }).join('')}</ul></section>`);
-    if (intro) $('#skip').onclick = () => skip(t, 1);
+    const nx = next(), st = streak(), rv = due().length, now = nx ? trackOf(nx.id) : TRACKS[0], S = schedule(), begun = totalXP() > 0, intro = nx && now.intro.includes(nx.id);
+    const stamps = Object.keys(docs).filter(k => /^d\./.test(k) && docs[k].x).sort().slice(-6), tilt = [-4, 3, -2, 4, -3, 2];
+    const book = (t, i) => { const n = doneIn(t.ids), all = t.ids.length, [c, h] = CLOTH[t.id], cls = c === 'mustard' ? ' pale' : '', say = `${n} of ${all} lessons done`;
+      return t === now ? `<a class="book cover${cls}" href="#track-${t.id}" style="--cloth:var(--${c});--p:${(n / all).toFixed(2)}"><i class="ribbon" aria-hidden="true"></i><strong>${esc(t.name)}</strong><small>${all} lessons<br>${n === all ? 'All read' : n ? `You are on ${t.ids.indexOf(nx.id) + 1}` : 'Not opened yet'}</small></a>`
+        : `<a class="book spine${cls}" href="#track-${t.id}" style="--cloth:var(--${c});--h:${h}px" aria-label="${esc(t.name)}, ${say}"><i>${n === all ? icon('check') : i + 1}</i><span>${esc(t.name)}</span></a>`; };
+    page(`<div class="bar"><b>Data Reps</b><a href="#account">${me ? esc(me.name) : 'Log in'}</a></div>
+    <div class="front"><header class="say">${begun ? `<h1>${nx ? 'Pick up where you left off' : 'You have read all four books'}</h1><p>${nx ? `${doneIn(ORDER)} of ${ORDER.length} lessons read. At your pace you finish around ${dmy(S.last)}. <a class="u" href="#plan">Change the pace</a>` : 'Keep it fresh with a review, or ask the practice database something of your own.'}</p>` : '<h1>Four small books about working with data</h1><p>Learn SQL, Google Sheets and Excel from zero, a few pages at a time. It\'s free, and you don\'t need an account.</p>'}</header>
+    <nav class="shelf" aria-label="The four books">${TRACKS.map(book).join('')}</nav>
+    <section class="next">${nx ? `<h2>${esc(nx.t)}</h2><p>${fmt(nx.why)} ${nx.min}&nbsp;minutes.</p><a class="main" href="#lesson-${nx.id}">${begun ? 'Carry on reading' : 'Open the first page'}</a>` : '<h2>Ask your own question</h2><p>Write any query you like. You can\'t break anything.</p><a class="main" href="#query">Open the database</a>'}${intro ? '<button class="plain skip" id="skip">I know the basics, skip ahead</button>' : ''}${rv ? `<a class="due" href="#review"><b>Review ${rv} question${rv > 1 ? 's' : ''}</b> before you forget ${rv > 1 ? 'them' : 'it'}</a>` : ''}</section></div>
+    <div class="desk"><section class="toc"><h2>What is in them</h2><ul>${TRACKS.map(t => `<li><a href="#track-${t.id}"><strong>${esc(t.name)}</strong><small>${esc(t.goal)}</small><span>${doneIn(t.ids)} of ${t.ids.length}</span></a></li>`).join('')}</ul></section>
+    <section class="slip"><h2>Your date slip</h2><p>${stamps.length ? `<b>${st} day${st === 1 ? '' : 's'} in a row</b>, and ${today().x || 0} points today.` : 'Practise today, and the date gets stamped here.'}</p><ul class="dates" aria-label="Days you practised">${[...Array(6)].map((_, i) => `<li>${stamps[i] ? `<span style="--a:${tilt[i]}deg">${dmy(new Date(stamps[i].slice(2) + 'T12:00'), { day: 'numeric', month: 'short' })}</span>` : ''}</li>`).join('')}</ul></section></div>
+    <p class="keepit">${me ? `Your place is kept on every device where you log in as ${esc(me.name)}.` : 'Your place is kept in this browser. <a class="u" href="#account">Log in</a> if you also want it on another phone or laptop.'}</p>`);
+    if (intro) $('#skip').onclick = () => skip(now, 1);
   },
   track(id) {
     const t = TRACKS.find(x => x.id === id); if (!t) return PAGES.home(); const n = doneIn(t.ids);
@@ -461,7 +459,7 @@ function render(stay) {
   path();
   const r = route(), m = /^(lesson|track)-(.+)$/.exec(r), y = scrollY, tab = m ? 'home' : r === 'tools' ? 'practice' : r;
   if (!isFocus(r)) { from = r; document.body.classList.remove('focus'); }
-  $('#nav').innerHTML = NAV.map(([h, t]) => `<a href="#${h}" ${h === tab ? 'aria-current="page"' : ''}>${icon(h)}${t}</a>`).join('');
+  $('#nav').innerHTML = NAV.map(([h, t]) => `<a href="#${h}" ${h === tab ? 'aria-current="page"' : ''}>${t}</a>`).join(''); $('.in-link').textContent = me ? me.name : 'Log in';
   if (m) PAGES[m[1]](m[2]); else (/^(plan|practice|progress|review|query|account|tools)$/.test(r) ? PAGES[r] : PAGES.home)();
   if (!isFocus(r)) end();
   scrollTo({ top: stay ? y : 0 });
