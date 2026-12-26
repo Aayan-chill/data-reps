@@ -1,0 +1,37 @@
+/* Labeled drawings for the introductions, made of plain HTML so that they stay sharp and follow the theme.
+   Parts carry data-h, so the same drawing can be read with numbers or used as a question. */
+const PIC = (() => {
+  const table = (rows, o = {}) => `<table class="db"><thead><tr>${rows[0].map(c => `<th data-h="${o.by === 'row' ? '' : c}"${o.on?.(c, 0) ? ' class="hi"' : ''}>${c}</th>`).join('')}</tr></thead><tbody>${rows.slice(1).map((r, i) => `<tr>${r.map((v, j) => `<td data-h="${o.by === 'row' ? i + 1 : rows[0][j]}"${o.on?.(rows[0][j], i + 1) ? ' class="hi"' : ''}>${v}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+  const NAMES = {
+    sheets: { menu: ['Menus', 'Everything Sheets can do is in here.'], name: ['Cell name', 'Tells you which cell is selected.'], bar: ['Formula bar', 'Shows what is really inside that cell.'], cols: ['Columns', 'Each one has a letter.'], rows: ['Rows', 'Each one has a number.'], cell: ['Cell', 'One box. This one is selected, so it has a blue border.'], tabs: ['Tabs', 'One file can have many sheets. Click a tab to switch.'] },
+    excel: { tabs: ['Ribbon tabs', 'Each word shows its own set of buttons.'], ribbon: ['Ribbon', 'The buttons themselves.'], name: ['Cell name', 'Tells you which cell is selected. Excel calls it the Name Box.'], bar: ['Formula bar', 'Shows what is really inside that cell.'], sheet: ['Sheet tabs', 'Switch between the sheets in this file.'], status: ['Status bar', 'Quick facts about the cells you select.'] },
+    editor: { tables: ['Tables', 'What this database holds.'], code: ['Editor', 'You type your query here.'], run: ['Run', 'Sends the query to the database.'], result: ['Result', 'The answer, as a table.'] }
+  };
+  const parts = nums => (h, html, c = '') => `<div class="${c}" data-h="${h}">${nums.includes(h) ? `<em class="dot">${nums.indexOf(h) + 1}</em>` : ''}${html}</div>`;
+  const D = [['Item', 'Price', 'Qty'], ['Notebook', 60, 3], ['Pen', 20, 5], ['Bag', 900, 1]];
+  const cells = (nums, sel) => { const n = h => nums.includes(h) ? `<em class="dot">${nums.indexOf(h) + 1}</em>` : '';
+    return `<table class="sheet"><thead><tr><th></th>${['A', 'B', 'C', 'D'].map((c, i) => `<th data-h="cols">${i ? '' : n('cols')}${c}</th>`).join('')}</tr></thead><tbody>${[...D, ...(nums.length ? [[]] : [])].map((r, i) => `<tr><th data-h="rows">${i ? '' : n('rows')}${i + 1}</th>${[0, 1, 2, 3].map(j => { const on = sel.includes('ABCD'[j] + (i + 1)); return `<td data-h="${on ? 'cell' : ''}" class="${typeof r[j] === 'number' ? 'n' : ''}${i ? '' : ' h'}${on ? ' sel' : ''}">${on ? n('cell') : ''}${r[j] ?? ''}</td>`; }).join('')}</tr>`).join('')}</tbody></table>`; };
+  const words = a => a.map(x => `<span>${x}</span>`).join('');
+  const draw = {
+    sheets(nums) { const p = parts(nums); return `<div class="win sh"><div class="cap"><b>Shop list</b><i>Share</i></div>${p('menu', words(['File', 'Edit', 'View', 'Insert', 'Data']), 'words')}<div class="two">${p('name', 'C2')}${p('bar', '<u>fx</u>3')}</div>${cells(nums, ['C2'])}${p('tabs', words(['+', '<b>Sheet1</b>', 'Sheet2']), 'words low')}</div>`; },
+    excel(nums) { const p = parts(nums); return `<div class="win xl"><div class="cap"><b>Shop list</b></div>${p('tabs', words(['File', '<b>Home</b>', 'Insert', 'Data']), 'words')}${p('ribbon', words(['<b>B</b>', '<i>I</i>', '<u>U</u>', '₹', '%', 'Sort', 'Σ Sum']), 'words rib')}<div class="two">${p('name', 'B2')}${p('bar', '<u>fx</u>60')}</div>${cells(nums, ['B2', 'B3', 'B4'])}${p('sheet', words(['<b>Sheet1</b>', 'Sheet2', '+']), 'words low')}${p('status', 'Average: 326.67 &nbsp; Count: 3 &nbsp; Sum: 980', 'stat')}</div>`; },
+    editor(nums) { const p = parts(nums); return `<div class="win ed">${p('tables', '<b>users</b><b>products</b><b>orders</b>', 'words')}${p('code', 'SELECT name, city<br>FROM users;', 'src')}<div class="act">${p('run', 'Run', 'btn')}</div>${p('result', table([['name', 'city'], ['Aditi Sharma', 'Bengaluru'], ['Arjun Khan', 'Mumbai']]).replace(/ data-h="[^"]*"/g, ''), 'ans')}</div>`; }
+  };
+  const legend = (k, nums) => `<ol class="legend">${nums.map((h, i) => `<li><em class="dot">${i + 1}</em><span><b>${NAMES[k][h][0]}</b> ${NAMES[k][h][1]}</span></li>`).join('')}</ol>`;
+  const mini = (n, w) => `<div class="tb"><b>${n}</b>${w.map(r => `<span>${r.map(x => `<i style="flex:${x}"></i>`).join('')}</span>`).join('')}</div>`;
+  const still = {
+    db: () => `<div class="box"><p>Database</p><div class="tbs">${mini('users', [[2, 1], [3, 1], [2, 1]])}${mini('products', [[3, 1], [2, 1], [3, 1]])}${mini('orders', [[1, 2], [1, 2], [1, 2]])}</div></div>`,
+    flow: () => `<ol class="flow"><li><b>You ask</b><code>SELECT name FROM users;</code></li><li><b>The database looks</b><span>It goes through the users table</span></li><li><b>You get a table back</b><span>Aditi Sharma, Arjun Khan, Ishita Das…</span></li></ol>`,
+    which: () => `<dl class="which"><div><dt>Google Sheets</dt><dd>Small tables that several people edit together, in the browser.</dd></div><div><dt>Excel</dt><dd>Bigger files and heavier number work. Common in finance, and in files people send you.</dd></div><div><dt>SQL</dt><dd>Data that lives in an app's database, often millions of rows.</dd></div></dl><p class="mute">Often you use two: get the data with SQL, then finish it in a sheet.</p>`,
+    table: o => `<div class="wide">${table(USERS, { on: { col: c => c === 'city', row: (c, i) => i === 2, id: c => c === 'user_id' }[o] })}</div>`,
+    link: () => `<div class="pair"><p>orders</p>${table([['order_id', 'user_id', 'amount'], [1005, 32, 2200], [1043, 1, 1200]], { on: (c, i) => c === 'user_id' && i === 2 })}<p>users</p>${table([['user_id', 'name', 'city'], [1, 'Aditi Sharma', 'Bengaluru'], [2, 'Arjun Khan', 'Mumbai']], { on: (c, i) => c === 'user_id' && i === 1 })}<p class="mute">Order 1043 belongs to user 1, so Aditi Sharma made it.</p></div>`,
+    grid: () => `<div class="win">${cells([], [])}</div>`,
+    play: () => `<div class="play"><table class="sheet"><thead><tr><th></th><th>A</th><th>B</th></tr></thead><tbody>${[['Price', '<button data-d="price,-10" aria-label="Lower price">−</button><output id="price">60</output><button data-d="price,10" aria-label="Higher price">+</button>'], ['Quantity', '<button data-d="qty,-1" aria-label="Lower quantity">−</button><output id="qty">3</output><button data-d="qty,1" aria-label="Higher quantity">+</button>'], ['<b>Total</b>', '<output id="total" class="sum">180</output>']].map((r, i) => `<tr><th>${i + 1}</th><td>${r[0]}</td><td><div>${r[1]}</div></td></tr>`).join('')}</tbody></table></div>`
+  };
+  /* spec is "name" or "name:options" */
+  const html = spec => { const [k, o] = spec.split(':'); if (still[k]) return `<div class="pic">${still[k](o)}</div>`; const nums = o ? o.split(',') : Object.keys(NAMES[k]); return `<div class="pic">${draw[k](nums)}${legend(k, nums)}</div>`; };
+  const ask = k => `<div class="pic ask">${draw[k]([])}</div>`;
+  const wire = root => { const w = root.querySelector('.play'); if (!w) return; const v = { price: 60, qty: 3 };
+    w.onclick = ev => { const b = ev.target.closest('[data-d]'); if (!b) return; const [n, d] = b.dataset.d.split(','); v[n] = Math.max(0, Math.min(n === 'qty' ? 20 : 500, v[n] + +d)); w.querySelector('#' + n).textContent = v[n]; const t = w.querySelector('#total'); t.textContent = (v.price * v.qty).toLocaleString('en-IN'); t.classList.remove('blip'); void t.offsetWidth; t.classList.add('blip'); }; };
+  return { html, ask, table, wire, name: (k, h) => NAMES[k][h]?.[0] };
+})();

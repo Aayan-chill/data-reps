@@ -2,7 +2,7 @@
 const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const fmt = s => esc(s).replace(/\[\[(.+?)\]\]/g, (_, c) => '<code>' + c + '</code>').replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
-const block = s => s.startsWith('sql:') ? `<pre>${esc(s.slice(4))}</pre>` : s.startsWith('f:') ? `<p class="formula">${fmt(s.slice(2))}</p>` : `<p>${fmt(s)}</p>`;
+const block = s => s.startsWith('pic:') ? PIC.html(s.slice(4)) : s.startsWith('sql:') ? `<pre>${esc(s.slice(4))}</pre>` : s.startsWith('f:') ? `<p class="formula">${fmt(s.slice(2))}</p>` : `<p>${fmt(s)}</p>`;
 const el = (html) => { const t = document.createElement('template'); t.innerHTML = html.trim(); return t.content.firstElementChild; };
 const nf = (n, d = 2) => !isFinite(n) ? 'No limit' : (+n.toFixed(Math.abs(n) >= 1000 ? 0 : d)).toLocaleString('en-IN', { maximumFractionDigits: d }).replace('-', '−');
 const unit = (n, u) => !isFinite(n) ? 'No limit' : u === '₹' ? (n < 0 ? '−₹' : '₹') + nf(Math.abs(n)) : nf(n) + (u === '%' ? '%' : u ? ' ' + u : '');
@@ -11,7 +11,7 @@ const iso = (d = new Date()) => d.getFullYear() + '-' + String(d.getMonth() + 1)
 
 /* lessons by id */
 const L = {}, E = {};
-COURSES.forEach(c => c.lessons.forEach((l, i) => { l.id = l.id || c.id + '-' + (i + 1); l.c = c; l.n = i + 1; L[l.id] = l; l.do.forEach((e, j) => { e.id = l.id + '.' + j; e.l = l; E[e.id] = e; }); l.min = 6 + Math.round(l.do.reduce((s, e) => s + ({ num: 1, mc: 1, order: 1, sheet: 3, pivot: 2, sql: 4 })[e.k], 0)); }));
+COURSES.forEach(c => c.lessons.forEach((l, i) => { l.id = l.id || c.id + '-' + (i + 1); l.c = c; l.n = i + 1; L[l.id] = l; l.do.forEach((e, j) => { e.id = l.id + '.' + j; e.l = l; E[e.id] = e; }); l.min ||= 6 + Math.round(l.do.reduce((s, e) => s + ({ num: 1, mc: 1, order: 1, sheet: 3, pivot: 2, sql: 4, tap: 1 })[e.k], 0)); }));
 
 /* ---------- saved work: one small record per question, always kept in this browser ---------- */
 const LS = { get: (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { } } };
@@ -59,6 +59,7 @@ function clean(id, d) {
   const o = {}, nums = k => k.forEach(x => { if (d[x] !== undefined) o[x] = N(d[x]); }); nums(['t']);
   if (/^e\./.test(id) && Object.hasOwn(E, id.slice(2))) { nums(['s', 'f', 'n', 'm', 'r', 'rt']); if (o.s) o.s = Math.min(1, Math.max(0, o.s)); return o; }
   if (/^d\.\d{4}-\d\d-\d\d$/.test(id)) { nums(['x']); return o; }
+  if (/^skip\.(sql|sheet)$/.test(id)) { nums(['x']); return o; }
   if (id === 'settings') { if ([1, 2, 3, 4].includes(+d.pace)) o.pace = +d.pace; o.rest = N(d.rest) ? 1 : 0; return o; }
   return null;
 }
@@ -108,6 +109,10 @@ const set = () => ({ pace: 2, rest: 1, ...docs.settings });
 const lessonScore = l => l.do.reduce((s, e) => s + sc(e.id), 0) / l.do.length;
 const lessonDone = l => l.do.every(e => sc(e.id) >= .5);
 const doneAt = l => Math.max(...l.do.map(e => ex(e.id)?.f || ex(e.id)?.t || 0));
+/* an introduction can be skipped. Its unfinished lessons then leave the course, and come back when asked */
+const skipped = t => !!docs['skip.' + t.id]?.x;
+const path = () => { TRACKS.forEach(t => t.ids = t.all.filter(i => !skipped(t) || !t.intro.includes(i) || lessonDone(L[i]))); ORDER.splice(0, ORDER.length, ...TRACKS.flatMap(t => t.ids)); };
+const skip = (t, x) => { put('skip.' + t.id, { x }); render(true); };
 /* percent of the whole course, by practice finished */
 const percent = plus => ORDER.reduce((n, i) => n + (plus?.has(i) ? 1 : lessonScore(L[i])), 0) / ORDER.length * 100;
 const today = () => docs['d.' + iso()] || {};
@@ -115,7 +120,7 @@ const xp = n => put('d.' + iso(), { ...today(), x: (today().x || 0) + n });
 const totalXP = () => Object.keys(docs).filter(k => k.startsWith('d.')).reduce((s, k) => s + (docs[k].x || 0), 0);
 const level = () => 1 + Math.floor(totalXP() / 200);
 function streak() { let n = 0, d = new Date(); d.setHours(12, 0, 0, 0); if (!today().x) d = new Date(+d - DAY); while (docs['d.' + iso(d)]?.x) { n++; d = new Date(+d - DAY); } return n; }
-const REV = ['num', 'mc', 'sheet', 'sql', 'pivot'];
+const REV = ['tap', 'num', 'mc', 'sheet', 'sql', 'pivot'];
 const dueAt = d => (d.rt || d.t) + [d.m ? 1 : 3, 7, 14, 30][Math.min(3, d.r || 0)] * DAY;
 const due = () => Object.values(E).filter(e => REV.includes(e.k) && ex(e.id)?.s && dueAt(ex(e.id)) <= Date.now() + DAY / 3).sort((a, b) => dueAt(ex(a.id)) - dueAt(ex(b.id)));
 function record(e, ok, o = {}) {
@@ -146,7 +151,8 @@ const calcPivot = (g, w) => {
 };
 const PRAISE = ['Correct', 'That\'s right', 'Yes', 'Good, that works'];
 const praise = () => PRAISE[Math.floor(Math.random() * PRAISE.length)];
-const solText = e => e.k === 'num' ? `<p>Answer: <b>${unit(e.a, e.u)}</b></p>` : e.k === 'sql' ? `<pre>${esc(pretty(e.sol))}</pre>` : e.k === 'sheet' ? `<pre>${esc(e.sol)}</pre>` : e.k === 'pivot' ? `<p>Rows: ${e.want.rows}. Columns: ${e.want.cols || 'none'}. Values: ${e.want.vals}. Summarise by: ${e.want.by}.</p>` : '';
+const solText = e => e.k === 'num' ? `<p>Answer: <b>${unit(e.a, e.u)}</b></p>` : e.k === 'sql' ? `<pre>${esc(pretty(e.sol))}</pre>` : e.k === 'sheet' ? `<pre>${esc(e.sol)}</pre>` : e.k === 'pivot' ? `<p>Rows: ${e.want.rows}. Columns: ${e.want.cols || 'none'}. Values: ${e.want.vals}. Summarise by: ${e.want.by}.</p>` : e.k === 'tap' ? `<p>${esc(partName(e, e.a))}</p>` : '';
+const partName = (e, h) => e.pic ? PIC.name(e.pic, h) || 'a cell' : e.by === 'col' ? `the ${h} column` : e.by === 'row' ? `the row of ${e.tbl[h][1]}` : h.startsWith('col:') ? 'column ' + h.slice(4) : h.startsWith('row:') ? 'row ' + h.slice(4) : 'cell ' + h;
 const pretty = q => q.replace(/ (FROM|WHERE|GROUP BY|HAVING|ORDER BY|LIMIT|LEFT JOIN|JOIN) /g, (m, k, i, s) => { const open = (s.slice(0, i).match(/\(/g) || []).length - (s.slice(0, i).match(/\)/g) || []).length; return open || (k === 'JOIN' && s.slice(i - 5, i) === ' LEFT') ? m : '\n' + k + ' '; }).replace(/\) SELECT/, ')\nSELECT');
 
 /* ---------- small pieces ---------- */
@@ -215,6 +221,15 @@ function exercise(e, stage, host, o = {}) {
         [...w.children].forEach(x => { x.disabled = true; if (x.dataset.i === '0') { x.classList.add('right'); $('.mark', x).innerHTML = icon('check'); } else if (+x.dataset.i === mine) { x.classList.add('wrong'); $('.mark', x).innerHTML = icon('x'); } });
         if (!mine) win(); else { over = true; links.remove(); record(e, false, { review: o.review, s: .5 }); end(false); } }]];
     },
+    tap() {
+      work.innerHTML = e.pic ? PIC.ask(e.pic) : `<div class="pic ask">${e.tbl ? PIC.table(e.tbl, { by: e.by }) : gridHTML(e.g)}</div>` + SAMPLE;
+      if (e.g) { work.querySelectorAll('td').forEach(x => x.dataset.h = x.dataset.c); work.querySelectorAll('thead th').forEach((x, i) => i && (x.dataset.h = 'col:' + x.textContent)); work.querySelectorAll('tbody th').forEach(x => x.dataset.h = 'row:' + x.textContent); }
+      let mine = ''; const P = [...work.querySelectorAll('[data-h]')].filter(x => x.dataset.h), mark = c => P.forEach(x => { x.classList.remove('picked', 'right'); if (x.dataset.h === mine) x.classList.add(c); });
+      const pick = x => { if (over || !x?.dataset.h) return; mine = x.dataset.h; mark('picked'); idle(); };
+      P.forEach((x, i) => { if (P.findIndex(y => y.dataset.h === x.dataset.h) === i) { x.tabIndex = 0; x.setAttribute('role', 'button'); x.setAttribute('aria-label', partName(e, x.dataset.h)); } });
+      work.onclick = ev => pick(ev.target.closest('[data-h]')); work.onkeydown = ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); pick(ev.target.closest('[data-h]')); } };
+      main = [['Check', () => { if (over) return; if (!mine) return ask('Tap a part of the picture first'); if (mine === e.a) { mark('right'); win(); } else lose('Not yet', `You tapped ${/^(the|cell|col|row|a) ?/.test(partName(e, mine)) ? partName(e, mine) : '**' + partName(e, mine) + '**'}. Try another one.`); }]]; help();
+    },
     num() {
       const f = el(`<label class="big">${e.u === '₹' ? '₹' : ''}<input id="ans" inputmode="decimal" autocomplete="off" aria-label="Your answer" placeholder="0">${e.u && e.u !== '₹' ? esc(e.u) : ''}</label>`), inp = $('input', f); work.append(f);
       const check = () => { if (over) return; const v = parseFloat(inp.value.replace(/[,₹%\s]/g, '').replace('−', '-')); if (isNaN(v)) return ask('Type a number first');
@@ -266,7 +281,7 @@ function exercise(e, stage, host, o = {}) {
     },
     sql() {
       work.innerHTML = `${e.timer ? '<p class="mute tick"></p>' : ''}${schemaHTML()}<textarea id="sql" class="code" rows="6" autocapitalize="off" autocomplete="off" spellcheck="false" aria-label="Your SQL query" placeholder="SELECT ..."></textarea><div class="keys">${['SELECT ', 'FROM ', 'WHERE ', 'GROUP BY ', 'ORDER BY ', 'JOIN ', 'COUNT(*)', "'"].map(c => `<button data-i="${esc(c)}">${esc(c.trim())}</button>`).join('')}</div><div class="out" role="status"></div>`;
-      const inp = $('#sql', work), out = $('.out', work); inp.value = draft(e.id) || ''; inp.oninput = () => { draft(e.id, inp.value); if (!over) idle(); };
+      const inp = $('#sql', work), out = $('.out', work); inp.value = draft(e.id) || (!o.review && e.start) || ''; inp.oninput = () => { draft(e.id, inp.value); if (!over) idle(); };
       work.onclick = ev => { const b = ev.target.closest('[data-i]'); if (b) insertAt(inp, b.dataset.i); };
       const go = async check => {
         const q = inp.value.replace(/[‘’]/g, "'").trim(); if (!q) return ask('Write a query first');
@@ -291,7 +306,7 @@ const sqlHelp = m => m + (/near "(\w+)"/.test(m) ? '. The mistake is usually jus
 
 /* ---------- the path ---------- */
 const next = () => L[ORDER.find(id => !lessonDone(L[id]))];
-const trackOf = id => TRACKS.find(t => t.ids.includes(id));
+const trackOf = id => TRACKS.find(t => t.all.includes(id));
 const doneIn = ids => ids.filter(i => lessonDone(L[i])).length;
 const LOOK = { sql: ['sql', 'sql'], psql: ['funnel', 'sql'], sheet: ['sheets', 'sheets'], xl: ['chart', 'sheets'] };  // icon, drawing
 const dmy = (d, o = { day: 'numeric', month: 'long' }) => d.toLocaleDateString('en-GB', o);
@@ -315,32 +330,34 @@ const lessonRow = (l, o = {}) => { const s = state(l); return `<li class="${s}">
 const SHORT = 'Mo Tu We Th Fr Sa Su'.split(' ');
 const PAGES = {
   home() {
-    const nx = next(), d = today(), st = streak(), rv = due().length, t = nx && trackOf(nx.id), S = schedule(), begun = totalXP() > 0;
+    const nx = next(), d = today(), st = streak(), rv = due().length, t = nx && trackOf(nx.id), S = schedule(), begun = totalXP() > 0, intro = nx && t.intro.includes(nx.id);
     const mon = new Date(); mon.setHours(12, 0, 0, 0); mon.setDate(mon.getDate() - (mon.getDay() + 6) % 7);
-    page(`<header class="hello"><div>${begun ? `<h1>Today</h1><p>${dmy(new Date(), { weekday: 'long', day: 'numeric', month: 'long' })}</p>` : '<h1>Learn SQL, Sheets and Excel by doing</h1><p>Short lessons, then real practice that checks your answer. Free, no sign-up.</p>'}</div>${begun ? `<div class="stats"><span class="${st ? 'on' : ''}" title="Days in a row">${flame}<b>${st}</b><span class="sr">days in a row</span></span><span class="on2" title="Points today">${bolt}<b>${d.x || 0}</b><span class="sr">points today</span></span></div>` : ''}</header>
-    <div class="cols"><div>${nx ? `<a class="hero" href="#lesson-${nx.id}"><span class="where">${esc(t.name)} <i>${ORDER.indexOf(nx.id) + 1} of ${ORDER.length}</i></span>${art(LOOK[t.id][1])}<strong>${esc(nx.t)}</strong><span class="why">${fmt(nx.why)}</span><span class="cta">${begun ? 'Continue' : 'Start'}<small>${nx.min} min</small></span></a>` : `<a class="hero" href="#query"><span class="where">All lessons done</span>${art('sql')}<strong>Ask the practice database your own questions</strong><span class="cta">Open</span></a>`}
+    page(`<header class="hello"><div>${begun ? `<h1>Today</h1><p>${dmy(new Date(), { weekday: 'long', day: 'numeric', month: 'long' })}</p>` : '<h1>Learn SQL, Sheets and Excel by doing</h1><p>No experience needed. Short lessons, then real practice that checks your answer. Free, no sign-up.</p>'}</div>${begun ? `<div class="stats"><span class="${st ? 'on' : ''}" title="Days in a row">${flame}<b>${st}</b><span class="sr">days in a row</span></span><span class="on2" title="Points today">${bolt}<b>${d.x || 0}</b><span class="sr">points today</span></span></div>` : ''}</header>
+    <div class="cols"><div>${nx ? `<a class="hero" href="#lesson-${nx.id}"><span class="where">${esc(t.name)} <i>${ORDER.indexOf(nx.id) + 1} of ${ORDER.length}</i></span>${art(LOOK[t.id][1])}<strong>${esc(nx.t)}</strong><span class="why">${fmt(nx.why)}</span><span class="cta">${begun ? 'Continue' : 'Start'}<small>${nx.min} min</small></span></a>` : `<a class="hero" href="#query"><span class="where">All lessons done</span>${art('sql')}<strong>Ask the practice database your own questions</strong><span class="cta">Open</span></a>`}${intro ? '<button class="plain skip" id="skip">I know the basics. Skip the introduction</button>' : ''}
     ${rv ? `<a class="line" href="#review">${icon('review')}<span><strong>Review ${rv} question${rv > 1 ? 's' : ''}</strong><small>Before you forget them</small></span>${icon('go')}</a>` : ''}</div>
     <div class="side2"><a class="ready" href="#progress">${ring(percent(), 92)}<span><strong>${doneIn(ORDER)} of ${ORDER.length} lessons</strong><small>${S.rem.length ? 'Finished around ' + dmy(S.last) + ' at your pace' : 'You finished the course'}</small></span></a>
     <div class="week" role="img" aria-label="Practice this week">${SHORT.map((n, i) => { const k = iso(new Date(+mon + i * DAY)), on = docs['d.' + k]?.x; return `<span class="${on ? 'on' : ''} ${k === iso() ? 'today' : ''}"><i>${on ? icon('check') : ''}</i>${n}</span>`; }).join('')}</div>
     <a class="line sign" href="#account">${icon('cloud')}<span><strong>${me ? 'Synced across your devices' : 'Sync across your devices'}</strong><small>${me ? 'Logged in as ' + esc(me.name) : 'Optional. Log in and your progress follows you'}</small></span>${icon('go')}</a></div></div>
     <section><h2>The course</h2><ul class="tracks">${TRACKS.map(t => { const n = doneIn(t.ids); return `<li><a href="#track-${t.id}"><span class="tile">${icon(LOOK[t.id][0])}</span><span><strong>${esc(t.name)}</strong>${meter(n / t.ids.length * 100)}</span><small>${n}/${t.ids.length}</small></a></li>`; }).join('')}</ul></section>`);
+    if (intro) $('#skip').onclick = () => skip(t, 1);
   },
   track(id) {
     const t = TRACKS.find(x => x.id === id); if (!t) return PAGES.home(); const n = doneIn(t.ids);
-    page(`<a class="up" href="#home">${icon('back')}Today</a><header><h1>${esc(t.name)}</h1><p>${esc(t.goal)}</p><div class="count">${meter(n / t.ids.length * 100)}<small>${n} of ${t.ids.length} done</small></div></header><ol class="rail">${t.ids.map(i => lessonRow(L[i])).join('')}</ol>`);
+    page(`<a class="up" href="#home">${icon('back')}Today</a><header><h1>${esc(t.name)}</h1><p>${esc(t.goal)}</p><div class="count">${meter(n / t.ids.length * 100)}<small>${n} of ${t.ids.length} done</small></div></header>${t.intro.length ? `<div class="group"><h2>New to this? Start here</h2>${t.intro.every(i => lessonDone(L[i])) ? '' : `<button class="plain" id="skip">${skipped(t) ? 'Bring it back' : 'Skip these'}</button>`}</div>${skipped(t) && !t.ids.some(i => t.intro.includes(i)) ? '<p class="mute">You skipped the introduction.</p>' : `<ol class="rail">${t.ids.filter(i => t.intro.includes(i)).map(i => lessonRow(L[i])).join('')}</ol>`}<div class="group"><h2>Lessons</h2></div>` : ''}<ol class="rail">${t.ids.filter(i => !t.intro.includes(i)).map(i => lessonRow(L[i])).join('')}</ol>`);
+    if ($('#skip')) $('#skip').onclick = () => skip(t, skipped(t) ? 0 : 1);
   },
   lesson(id) {
     const l = L[id]; if (!l) return PAGES.home();
     /* a short text and the formula or query after it share a screen */
-    const steps = []; l.learn.forEach(b => { const p = steps[steps.length - 1]; if (p && /^(sql|f):/.test(b) && p.b.length === 1) p.b.push(b); else steps.push({ k: 'learn', b: [b] }); });
-    steps.push({ k: 'ex' }); const Q = steps.length; l.do.forEach((e, i) => steps.push({ k: 'do', e, i }));
+    const steps = []; l.learn.forEach(b => { const p = steps[steps.length - 1]; if (p && /^(sql|f|pic):/.test(b) && p.b.length === 1) p.b.push(b); else steps.push({ k: 'learn', b: [b] }); });
+    if (l.ex) steps.push({ k: 'ex' }); const Q = steps.length; l.do.forEach((e, i) => steps.push({ k: 'do', e, i }));
     const u = focus(), before = percent(), was = lessonDone(l), N = steps.length;
     let at = Math.min(draft('ui.' + id) ?? 0, N); if (was) at = 0;
     const back = () => at > 0 && [icon('back'), () => show(at - 1), 'ico', 'Back'];
     const show = i => {
       at = i; draft('ui.' + id, i); u.set(i / N); const s = steps[i], T = u.stage;
       if (!s) return finish();
-      if (s.k === 'learn') { T.innerHTML = `${i ? '' : `<p class="tag">${esc(trackOf(id).name)}</p><h1>${esc(l.t)}</h1><p class="lead">${fmt(l.why)}</p>`}<div class="learn">${s.b.map(block).join('')}</div>`; }
+      if (s.k === 'learn') { T.innerHTML = `${i ? '' : `<p class="tag">${esc(trackOf(id).name)}</p><h1>${esc(l.t)}</h1><p class="lead">${fmt(l.why)}</p>`}<div class="learn">${s.b.map(block).join('')}</div>`; PIC.wire(T); }
       if (s.k === 'ex') {
         const g = l.ex.g || (/^(sheet|xl)$/.test(l.c.id) && l.do.find(e => e.g)?.g); T.innerHTML = `<p class="tag">Example</p><h2 class="q">${fmt(l.ex.q)}</h2>${g ? gridHTML(g) + SAMPLE : ''}<ol class="steps"></ol>`;
         let k = 0; const more = () => { const x = l.ex.s[k++]; $('.steps', T).append(el(`<li>${x.startsWith('sql:') ? block(x) : `<p>${fmt(x)}</p>`}</li>`)); foot(u.foot, [back(), k < l.ex.s.length ? ['Next step', () => { more(); $('.steps', T).lastChild.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }] : ['Now you try', () => show(i + 1)]]); }; more(); enter(T); return;
@@ -429,6 +446,7 @@ const PAGES = {
 const end = () => app.append(el(`<footer class="end"><p class="sync" role="status">${esc(syncText)}</p><p>Made by Aayan Nadeem, built with AI tools. All data in the lessons is made up.</p></footer>`));
 const NAV = [['home', 'Today'], ['plan', 'Plan'], ['practice', 'Practice'], ['progress', 'Progress']];
 function render(stay) {
+  path();
   const r = route(), m = /^(lesson|track)-(.+)$/.exec(r), y = scrollY, tab = m ? 'home' : r;
   if (!isFocus(r)) { from = r; document.body.classList.remove('focus'); }
   $('#nav').innerHTML = NAV.map(([h, t]) => `<a href="#${h}" ${h === tab ? 'aria-current="page"' : ''}>${icon(h)}${t}</a>`).join('');

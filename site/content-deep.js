@@ -204,11 +204,11 @@ XL.lessons.push(
 COURSES.splice(COURSES.findIndex(c => c.id === 'sql') + 1, 0, PSQL);
 COURSES.splice(COURSES.findIndex(c => c.id === 'sheet') + 1, 0, XL);
 
-/* Four short courses. Lesson ids never change, so saved progress survives when lessons move. */
+/* Four short courses. An intro can be skipped. Lesson ids never change, so saved progress survives when lessons move. */
 const TRACKS = [
-  { id: 'sql', name: 'SQL basics', goal: 'From your first SELECT to ranking rows, on a real database.', ids: 'sql-1 sql-2 sql-3 sql-4 sql-5 sql-6 sql-7 sql-8' },
+  { id: 'sql', name: 'SQL basics', goal: 'From what SQL is to ranking rows, on a real database.', intro: 'start-sql-1 start-sql-2 start-sql-3', ids: 'sql-1 sql-2 sql-3 sql-4 sql-5 sql-6 sql-7 sql-8' },
   { id: 'psql', name: 'SQL for products', goal: 'Messy data, funnels, retention, active users and A/B tests.', ids: 'psql-4 psql-5 psql-10 psql-1 psql-2 psql-8 psql-3 psql-9 psql-11 psql-6 psql-7' },
-  { id: 'sheet', name: 'Sheets and Excel basics', goal: 'Formulas, lookups and pivots that work in both.', ids: 'sheet-1 sheet-2 sheet-3 xl-2 sheet-4 sheet-5 sheet-6 xl-1' },
+  { id: 'sheet', name: 'Sheets and Excel basics', goal: 'Formulas, lookups and pivots that work in both.', intro: 'start-sheet-1 start-sheet-2 start-sheet-3 start-sheet-4', ids: 'sheet-1 sheet-2 sheet-3 xl-2 sheet-4 sheet-5 sheet-6 xl-1' },
   { id: 'xl', name: 'Spreadsheet analysis', goal: 'Dates, tiers, cohorts, dashboards and one full project.', ids: 'xl-8 xl-3 xl-4 xl-5 xl-6 xl-9 xl-7' }
-].map(t => ({ ...t, ids: t.ids.split(' ') }));
+].map(t => { const intro = t.intro ? t.intro.split(' ') : [], all = [...intro, ...t.ids.split(' ')]; return { ...t, intro, all, ids: all }; });
 const ORDER = TRACKS.flatMap(t => t.ids);
