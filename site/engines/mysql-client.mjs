@@ -22,6 +22,7 @@ export async function open(sql) {
         return { columns: names, values: r.rows.map(x => (Array.isArray(x) ? x : names.map(k => x[k])).map((v, i) => v == null ? null : NUM.has(last.fields[i].type) ? Number(v) : typeof v === 'object' ? JSON.stringify(v) : v)) };
       } finally { await link.exec('ROLLBACK').catch(() => { }); }
     },
+    async add(all) { await link.exec('ROLLBACK'); for (const s of all) await link.exec(s); await link.exec('COMMIT'); },
     stop: () => fail('stopped')
   };
 }

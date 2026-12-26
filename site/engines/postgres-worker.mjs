@@ -6,6 +6,7 @@ let db;
 const table = r => ({ columns: r.fields.map(f => f.name), values: r.rows.map(row => row.map((v, i) => v !== null && NUM.has(r.fields[i].dataTypeID) ? Number(v) : v !== null && typeof v === 'object' ? JSON.stringify(v) : v)) });
 const ops = {
   async open(sql) { db = await PGlite.create({ parsers }); await db.exec(sql); return (await db.query('SHOW server_version')).rows[0].server_version; },
+  async add(sql) { await db.exec(sql); },
   async run({ schema, q }) {
     await db.exec('BEGIN; SET LOCAL search_path TO ' + schema);
     try { const all = await db.exec(q, { rowMode: 'array' }), last = all.filter(r => r.fields.length).pop(); return last ? table(last) : { columns: [], values: [] }; }

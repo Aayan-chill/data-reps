@@ -168,11 +168,12 @@ function record(e, ok, o = {}) {
 const draft = (id, v) => { if (v === undefined) return drafts[id]; if (v) drafts[id] = v; else delete drafts[id]; LS.set('il.drafts', drafts); };
 
 /* ---------- database, tables and pivots ---------- */
-const opening = t => `<p class="st">${Engines.ready(t) ? 'Running your query.' : t === 'sqlite' ? 'Opening the practice database. The first time takes a few seconds.' : `Opening ${tn(t)}. The first time it downloads ${Engines.TYPES[t].size}, so it can take a while.`}</p>`;
+const opening = (t, data) => `<p class="st">${Engines.ready(t, data) ? 'Running your query.' : data && (t === 'sqlite' || Engines.ready(t)) ? 'Opening the real data. The first time takes a few seconds.' : t === 'sqlite' ? 'Opening the practice database. The first time takes a few seconds.' : `Opening ${tn(t)}. The first time it downloads ${Engines.TYPES[t].size}, so it can take a while.`}</p>`;
 /* what to say after a question's number: which type of SQL it is checked in */
 const inType = e => e.k !== 'sql' || !e.types || (e.types.length === 1 && e.types[0] === 'sqlite' && typesOn().length === 1) ? '' : e.types.length > 1 ? `, the same in ${list(e.types.map(tn))}` : `, in ${tn(e.types[0])}`;
-const resTable = r => !r.columns.length ? '<p class="st">No rows came back.</p>' : `<div class="scroll"><table class="res"><thead><tr><th class="rn"></th>${r.columns.map((c, i) => `<th${typeof r.values.find(v => v[i] != null)?.[i] === 'number' ? ' class="n"' : ''}>${esc(c)}</th>`).join('')}</tr></thead><tbody>${r.values.slice(0, 12).map((v, i) => `<tr><th class="rn">${i + 1}</th>${v.map(x => `<td${typeof x === 'number' ? ' class="n"' : ''}>${x == null ? '<i>NULL</i>' : esc(x)}</td>`).join('')}</tr>`).join('')}</tbody></table></div><p class="st">${r.values.length} row${r.values.length === 1 ? '' : 's'} returned${r.values.length > 12 ? ', the first 12 are shown' : ''}</p>`;
-const schemaHTML = () => `<details><summary>Tables and columns</summary><p class="mute">Tap a name to add it to your query. Sample data, made up for practice.</p>${Object.entries(SampleDB.schema).map(([t, c]) => `<div class="keys"><button data-i="${t}"><b>${t}</b></button>${c.map(x => x.split(' ')[0]).map(x => `<button data-i="${x}">${x}</button>`).join('')}</div>`).join('')}</details>`;
+const resTable = (r, goal) => !r.columns.length ? '<p class="st">No rows came back.</p>' : `<div class="scroll"><table class="res"><thead><tr><th class="rn"></th>${r.columns.map((c, i) => `<th${typeof r.values.find(v => v[i] != null)?.[i] === 'number' ? ' class="n"' : ''}>${esc(c)}</th>`).join('')}</tr></thead><tbody>${r.values.slice(0, 12).map((v, i) => `<tr><th class="rn">${i + 1}</th>${v.map(x => `<td${typeof x === 'number' ? ' class="n"' : ''}>${x == null ? '<i>NULL</i>' : esc(x)}</td>`).join('')}</tr>`).join('')}</tbody></table></div><p class="st">${r.values.length} row${r.values.length === 1 ? '' : 's'}${goal ? '' : ' returned'}${r.values.length > 12 ? ', the first 12 are shown' : ''}</p>`;
+const tablesOf = data => data ? Object.entries(RealDB.SETS[data].tables).map(([t, x]) => [t, Object.keys(x.cols)]) : Object.entries(SampleDB.schema);
+const schemaHTML = data => `<details><summary>Tables and columns</summary><p class="mute">Tap a name to add it to your query.${data ? '' : ' Sample data, made up for practice.'}</p>${data ? `<ul class="facts">${REAL[data].notes.map(n => `<li>${fmt(n)}</li>`).join('')}</ul>` : ''}${tablesOf(data).map(([t, c]) => `<div class="keys"><button data-i="${t}"><b>${t}</b></button>${c.map(x => x.split(' ')[0]).map(x => `<button data-i="${x}">${x}</button>`).join('')}</div>`).join('')}</details>`;
 const insertAt = (inp, t) => { const a = inp.selectionStart ?? inp.value.length, b = inp.selectionEnd ?? a; inp.value = inp.value.slice(0, a) + t + inp.value.slice(b); inp.focus(); inp.setSelectionRange(a + t.length, a + t.length); inp.dispatchEvent(new Event('input')); };
 const dshow = n => { const d = new Date((n - 25569) * DAY); return `${d.getUTCDate()} ${'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ')[d.getUTCMonth()]} ${d.getUTCFullYear()}`; };
 const gridHTML = (g, o = {}) => { const w = Math.max(...g.map(r => r.length)); return `<div class="scroll"><table class="sheet${o.pick ? ' pick' : ''}"><thead><tr><th></th>${[...Array(w)].map((_, i) => `<th>${Formula.colName(i)}</th>`).join('')}</tr></thead><tbody>${g.map((r, i) => `<tr><th>${i + 1}</th>${[...Array(w)].map((_, j) => { const v = r[j]?.d != null ? dshow(r[j].d) : r[j] ?? '', id = Formula.colName(j) + (i + 1); return `<td data-c="${id}" class="${typeof v === 'number' ? 'n' : ''}${i === 0 ? ' h' : ''}">${typeof v === 'number' ? nf(v) : esc(v)}</td>`; }).join('')}</tr>`).join('')}</tbody></table></div>`; };
@@ -221,7 +222,7 @@ const SAMPLE = '<p class="mute">Sample data, made up for practice.</p>';
 function exercise(e, stage, host, o = {}) {
   /* o.review, o.next(right) after a finished answer, o.tag above the question, o.skip */
   let shown = false, over = false; const first = /^(start-|sql-1$|sheet-1$)/.test(e.l.id);
-  stage.innerHTML = `<div class="qq">${o.tag ? `<p class="tag">${o.tag}</p>` : ''}<h2 class="q">${fmt(e.q)}</h2></div><div class="work"></div><div class="after"></div><div class="links"></div>`;
+  stage.innerHTML = `<div class="qq">${o.tag ? `<p class="tag">${o.tag}</p>` : ''}<h2 class="q">${fmt(e.data ? e.t : e.q)}</h2>${e.data ? `<p>${fmt(e.q)}</p>` : ''}</div>${e.out ? `<section class="goal"><h3>The result to reach</h3>${resTable(e.out, 1)}</section>` : ''}<div class="work"></div><div class="after"></div><div class="links"></div>`;
   const work = $('.work', stage), links = $('.links', stage), after = $('.after', stage);
   const link = (t, f) => { const b = el(`<button class="plain">${t}</button>`); b.onclick = f; links.append(b); return b; };
   const end = ok => foot(host, [['Continue', () => o.next(ok)]], { tone: ok ? 'ok' : 'no', head: ok ? shown ? 'Right, for half marks' : praise() : 'Not this one', body: `<p>${fmt(e.why)}</p>` });
@@ -305,21 +306,21 @@ function exercise(e, stage, host, o = {}) {
       main = [['Check', check]]; help();
     },
     sql() {
-      const type = e.types?.[0] || 'sqlite';
-      work.innerHTML = `${e.timer ? '<p class="mute tick"></p>' : ''}${schemaHTML()}${editor('sql', 'Your SQL query', type, `<div class="keys">${['SELECT ', 'FROM ', 'WHERE ', 'GROUP BY ', 'ORDER BY ', 'JOIN ', 'COUNT(*)', "'"].map(c => `<button data-i="${esc(c)}">${esc(c.trim())}</button>`).join('')}</div>`)}${first ? '<p class="mute">Real SQL tools look this plain too, so you will feel at home in them.</p>' : ''}`;
+      const type = e.types?.[0] || 'sqlite', data = e.data;
+      work.innerHTML = `${e.timer ? '<p class="mute tick"></p>' : ''}${schemaHTML(data)}${editor('sql', 'Your SQL query', type, `<div class="keys">${['SELECT ', 'FROM ', 'WHERE ', 'GROUP BY ', 'ORDER BY ', 'JOIN ', 'COUNT(*)', "'"].map(c => `<button data-i="${esc(c)}">${esc(c.trim())}</button>`).join('')}</div>`)}${first ? '<p class="mute">Real SQL tools look this plain too, so you will feel at home in them.</p>' : ''}`;
       const inp = $('#sql', work), out = $('.out', work); inp.value = draft(e.id) || (!o.review && e.start) || ''; const paint = colour(inp); inp.addEventListener('input', () => { draft(e.id, inp.value); paint(); if (!over) idle(); });
       work.onclick = ev => { const b = ev.target.closest('[data-i]'); if (b) insertAt(inp, b.dataset.i); };
       let busy = false;
       const go = async check => {
         if (busy) return; const q = inp.value.replace(/[‘’]/g, "'").trim(); if (!q) return ask('Write a query first');
-        out.innerHTML = opening(type); busy = true;
+        out.innerHTML = opening(type, data); busy = true;
         try {
           await new Promise(r => setTimeout(r, 0));
-          if (!check || over) { const r = await Engines.run(type, 7, q); if (!inp.isConnected) return; out.innerHTML = resTable(r); if (!over) idle(); out.scrollIntoView({ block: 'nearest' }); return; }
-          const r = await Engines.check(type, q, e.sol, e.ordered); if (!inp.isConnected || over) return; out.innerHTML = resTable(r.out);
+          if (!check || over) { const r = await Engines.run(type, data || 7, q); if (!inp.isConnected) return; out.innerHTML = resTable(r); if (!over) idle(); out.scrollIntoView({ block: 'nearest' }); return; }
+          const r = await Engines.check(type, q, e.sol, e.ordered, data); if (!inp.isConnected || over) return; out.innerHTML = resTable(r.out);
           if (r.ok) { inp.blur(); draft(e.id, ''); win(shown ? '' : `<details><summary>Compare with another way to write it</summary><pre class="code">${hl(pretty(e.sol))}</pre></details>`, q); } else lose('Not yet', type === 'mysql' && /\|\|/.test(q.replace(/'[^']*'/g, '')) ? 'In MySQL, two lines mean OR, so they don\'t join text. Use [[CONCAT]].' : r.why);
           out.scrollIntoView({ block: 'nearest' });
-        } catch (err) { if (!inp.isConnected) return; out.innerHTML = ''; const [head, text] = sqlError(err, type); if (check && !over && !err.load) lose(head, text); else foot(host, over ? [['Continue', () => o.next(true)]] : main, { tone: 'no', head, body: `<p>${fmt(text)}</p>` }); }
+        } catch (err) { if (!inp.isConnected) return; out.innerHTML = ''; const [head, text] = sqlError(err, type, data); if (check && !over && !err.load) lose(head, text); else foot(host, over ? [['Continue', () => o.next(true)]] : main, { tone: 'no', head, body: `<p>${fmt(text)}</p>` }); }
         finally { busy = false; }
       };
       inp.onkeydown = k => { if (k.key === 'Enter' && (k.ctrlKey || k.metaKey)) { k.preventDefault(); go(true); } };
@@ -332,14 +333,14 @@ function exercise(e, stage, host, o = {}) {
 }
 /* an error from the database, with a plain next step */
 const FOREIGN = [['postgres', /\b(to_char|date_trunc|split_part|ilike)\b/i], ['mysql', /\b(date_format|datediff|substring_index|weekday|curdate)\b/i], ['sqlite', /\b(julianday|strftime)\b/i]];
-function sqlHelp(m, type) {
-  m = m.replace(/\bs(7|99)\./g, '').replace(/^You have an error in your SQL syntax.*?near /s, 'There is a mistake near ').replace(/\.$/, '');
+function sqlHelp(m, type, data) {
+  m = m.replace(/\b(s7|s99|ipl|shop)(_less)?\./g, '').replace(/^You have an error in your SQL syntax.*?near /s, 'There is a mistake near ').replace(/\.$/, '');
   const f = FOREIGN.find(([t, re]) => t !== type && re.test(m) && /function|near/i.test(m)), word = f && f[1].exec(m)[0].toUpperCase();
   if (f) return `${m}. ${word} belongs to ${tn(f[0])}, and this one runs in ${tn(type)}.`;
   if (/function (substr|julianday|strftime)?.*\(date/i.test(m)) return `${m}. Dates are real dates here, not text. Use [[to_char]] to write one your way, and a minus sign to count days.`;
-  return m + (/syntax|mistake near/i.test(m) ? '. The mistake is usually just before that word: a missing comma, or parts in the wrong order.' : /no such column|column .* does not exist|unknown column/i.test(m) ? '. Check the spelling, or put text values in single quotes.' : /no such table|relation .* does not exist|table .* doesn't exist/i.test(m) ? '. The tables are users, products, orders, events and experiments.' : /group by/i.test(m) ? '. Every column you show must be in GROUP BY, or inside a function such as SUM or COUNT.' : '.');
+  return m + (/syntax|mistake near/i.test(m) ? '. The mistake is usually just before that word: a missing comma, or parts in the wrong order.' : /no such column|column .* does not exist|unknown column/i.test(m) ? '. Check the spelling, or put text values in single quotes.' : /no such table|relation .* does not exist|table .* doesn't exist/i.test(m) ? `. ${data === 'shop' ? 'The only table here is sales' : `The tables are ${list(tablesOf(data).map(x => x[0]))}`}.` : /group by/i.test(m) ? '. Every column you show must be in GROUP BY, or inside a function such as SUM or COUNT.' : '.');
 }
-const sqlError = (e, type) => { const m = String(e.message || e); return e.load ? [`${tn(type)} did not open`, m] : e.slow ? ['That took too long', m] : ['The database could not read this', sqlHelp(m, type)]; };
+const sqlError = (e, type, data) => { const m = String(e.message || e); return e.load ? [`${tn(type)} did not open`, m] : e.slow ? ['That took too long', m] : ['The database could not read this', sqlHelp(m, type, data)]; };
 
 /* ---------- the path ---------- */
 const next = () => L[ORDER.find(id => !lessonDone(L[id]))];
@@ -359,7 +360,7 @@ function schedule() {
 
 /* ---------- pages ---------- */
 const route = () => decodeURIComponent(location.hash.slice(1)) || 'home';
-const isFocus = r => /^(lesson-|review|query)/.test(r);
+const isFocus = r => /^(lesson-|review|query|real-[a-z]+\.\d)/.test(r);
 const page = html => { app.innerHTML = `<div class="page">${html}</div>`; };
 const state = l => lessonDone(l) ? 'done' : l === next() ? 'now' : lessonScore(l) ? 'half' : '';
 const lessonRow = (l, o = {}) => { const s = state(l); return `<li class="${s}"><a href="#lesson-${l.id}">${o.n ? `<i class="num">${s === 'done' ? icon('tick') : o.n}</i>` : ''}<span><strong>${esc(l.t)}</strong>${o.sub ? `<small>${o.sub}</small>` : ''}</span><small>${s === 'done' ? 'Read' : s === 'now' && o.n ? 'You are here' : l.min + ' min'}</small></a></li>`; };
@@ -375,7 +376,7 @@ const PAGES = {
     <div class="front"><header class="say">${begun ? `<h1>${nx ? 'Pick up where you left off' : 'You have read all four books'}</h1><p>${nx ? `${doneIn(ORDER)} of ${ORDER.length} lessons read. At your pace you finish around ${dmy(S.last)}. <a class="u" href="#plan">Change the pace</a>` : 'Keep it fresh with a review, or ask the practice database something of your own.'}</p>` : '<h1>Four small books about working with data</h1><p>Learn SQL, Google Sheets and Excel from zero, a few pages at a time. It\'s free, and you don\'t need an account.</p>'}</header>
     <nav class="shelf" aria-label="The four books">${TRACKS.map(book).join('')}</nav>
     <section class="next">${nx ? `<h2>${esc(nx.t)}</h2><p>${fmt(nx.why)} ${nx.min}&nbsp;minutes.</p><a class="main" href="#lesson-${nx.id}">${begun ? 'Carry on reading' : 'Open the first page'}</a>` : '<h2>Ask your own question</h2><p>Write any query you like. You can\'t break anything.</p><a class="main" href="#query">Open the database</a>'}${intro ? '<button class="plain skip" id="skip">I know the basics, skip ahead</button>' : ''}${rv ? `<a class="due" href="#review"><b>Review ${rv} question${rv > 1 ? 's' : ''}</b> before you forget ${rv > 1 ? 'them' : 'it'}</a>` : ''}</section></div>
-    <div class="desk"><section class="toc"><h2>What is in them</h2><ul>${TRACKS.map(t => `<li><a href="#track-${t.id}"><strong>${esc(t.name)}</strong><small>${esc(t.goal)}</small><span>${doneIn(t.ids)} of ${t.ids.length}</span></a></li>`).join('')}</ul></section>
+    <div class="desk"><section class="toc"><h2>What is in them</h2><ul>${TRACKS.map(t => `<li><a href="#track-${t.id}"><strong>${esc(t.name)}</strong><small>${esc(t.goal)}</small><span>${doneIn(t.ids)} of ${t.ids.length}</span></a></li>`).join('')}<li><a href="#real"><strong>After the books: real data</strong><small>Harder questions on IPL cricket and an online shop's orders</small><span>${sum(REALS.map(realDone))} of ${sum(REALS.map(k => REAL[k].qs.length))}</span></a></li></ul></section>
     <section class="slip"><h2>Your date slip</h2><p>${stamps.length ? `<b>${st} day${st === 1 ? '' : 's'} in a row</b>, and ${today().x || 0} points today.` : 'Practise today, and the date gets stamped here.'}</p><ul class="dates" aria-label="Days you practised">${[...Array(6)].map((_, i) => `<li>${stamps[i] ? `<span style="--a:${tilt[i]}deg">${dmy(new Date(stamps[i].slice(2) + 'T12:00'), { day: 'numeric', month: 'short' })}</span>` : ''}</li>`).join('')}</ul></section></div>
     <p class="keepit">${me ? `Your place is kept on every device where you log in as ${esc(me.name)}.` : 'Your place is kept in this browser. <a class="u" href="#account">Log in</a> if you also want it on another phone or laptop.'}</p>`);
     if (intro) $('#skip').onclick = () => skip(now, 1);
@@ -450,6 +451,7 @@ const PAGES = {
     page(`<header><h1>Practise what you have read</h1></header>
     <div class="prac"><section class="slip again"><h2>${n ? `${n} question${n > 1 ? 's' : ''} to look at again` : 'Nothing to review today'}</h2><p>${n ? 'You answered these a while ago. See if they are still there.' : 'Questions you have answered come back here after 1, 3, 7, 14 and 30 days, just before you would forget them.'}</p>${n ? '<a class="main" href="#review">Start the review</a>' : ''}</section>
     <section class="try"><a class="app" href="#query" aria-label="Open the database and write your own query"><span class="bar2"><span class="run">Run</span><span class="db-name">${tn(t)}</span></span><pre>${hl("SELECT city, COUNT(*) AS users\nFROM users\nGROUP BY city;")}</pre></a><h2>Ask your own question</h2><p>The shop database is yours to try things on. You can't break it.</p><a class="u" href="#query">Open the database</a></section></div>
+    <section class="toc"><h2>Harder questions on real data</h2><p class="mute">Real tables with real mistakes in them. Best after the two SQL books.</p><ul>${realRows()}</ul></section>
     <p class="keepit">Want to use the real software? <a class="u" href="#tools">Here is how to get it for free</a>, with the same practice data.</p>`);
   },
   tools() {
@@ -462,6 +464,32 @@ const PAGES = {
     <section class="tool"><h2>Excel</h2><p>The program for your laptop is part of Microsoft 365, which costs money. Excel for the web is free with a Microsoft account, and enough for this course.</p>${PIC.html('shot:excel:-')}${steps([`Go to ${out('https://www.microsoft.com/en-us/microsoft-365/excel', 'Microsoft\'s Excel page')} and choose the free version. If your college or company gives you Microsoft 365, use that.`, 'Choose <b>Blank workbook</b>.', `Or download the ${file('data-reps-practice.xlsx', 'practice sheet')} and open it in Excel.`])}</section>`);
     PIC.wire(app);
   },
+  /* the two real datasets, one of them, and one question on it */
+  real(id) {
+    const [k, n] = (id || '').split('.'), D = REAL[k];
+    if (!D) return page(`<a class="up" href="#practice">${icon('back')}Practice</a><header><h1>Now try it on real data</h1><p>The lessons use small, tidy tables that we made up. These two are real: they are bigger, and some values are missing, doubled or spelled two ways. You see the result to reach, and you work out how to get there.</p><p>You can find both on <a class="ext" href="https://www.kaggle.com/datasets" target="_blank" rel="noopener">Kaggle</a>, and each page below names the people who made the data.</p></header>
+    <section class="toc"><ul>${realRows()}</ul></section>
+    <section class="note plainnote"><p>New to SQL? Read <a class="u" href="#track-sql">SQL basics</a> and <a class="u" href="#track-psql">${esc(TRACKS[1].name)}</a> first. These questions use nearly everything in them.</p></section>
+    <p class="keepit">Done with these? <a class="u" href="#next">See what to do next</a>, with two free certificates you can earn on Kaggle.</p>`);
+    if (n !== undefined && D.qs[n]) return realQuestion(k, +n);
+    const at = D.qs.findIndex((_, i) => !realDid(k, i)), done = realDone(k);
+    page(`<a class="up" href="#real">${icon('back')}Real data</a><article class="opened"><header style="--cloth:var(--${D.cloth});--p:${(done / D.qs.length).toFixed(2)}"><i class="ribbon" aria-hidden="true"></i><h1>${esc(D.name)}</h1><p>${esc(D.about)} ${esc(D.size)}.</p><p>${done} of ${D.qs.length} questions done.</p>${at < 0 ? '' : `<a class="main" href="#real-${k}.${at}">${done ? 'Carry on' : 'Start'} with question ${at + 1}</a>`}</header>
+    <div class="contents"><h2>Questions</h2><p class="mute kind">Checked in ${list(typesOn().map(tn))}. <a class="u" href="#types">Add or change a type</a></p>
+    <ol class="rows">${D.qs.map((q, i) => { const d = realDid(k, i), T = typesOn().filter(t => sc(realId(k, i, t))); return `<li class="${d ? 'done' : i === at ? 'now' : ''}"><a href="#real-${k}.${i}"><i class="num">${d ? icon('tick') : i + 1}</i><span><strong>${esc(q.t)}</strong>${d && typesOn().length > 1 ? `<small>Done in ${list(T.map(tn))}</small>` : ''}</span><small>${q.level}</small></a></li>`; }).join('')}</ol></div></article>
+    <section><h2>Ask it something yourself</h2><p>The same tables, with an empty editor. <a class="u" href="#query-${k}">Open the ${k === 'ipl' ? 'cricket' : 'shop'} data</a></p></section>
+    <section class="facts-box"><h2>Good to know about this data</h2><ul class="facts">${D.notes.map(x => `<li>${fmt(x)}</li>`).join('')}</ul></section>
+    <section class="facts-box"><h2>Where it comes from</h2><p>${D.credit}</p><p>The same data is popular on Kaggle, a site where people share datasets and practise on them: <a class="ext" href="${D.kaggle[1]}" target="_blank" rel="noopener">${D.kaggle[0]}</a>. Data Reps is not part of Kaggle, and Kaggle, Cricsheet and the authors have not checked these questions.</p></section>`);
+  },
+  /* where to go after this site */
+  next() {
+    const out = (u, t) => `<a class="ext" href="${u}" target="_blank" rel="noopener">${t}</a>`;
+    page(`<a class="up" href="#practice">${icon('back')}Practice</a><header><h1>What next?</h1><p>If you want a certificate to show, Kaggle gives one for each of its short SQL courses. They are free. You take the courses on Kaggle's own site, and the certificates come from Kaggle, not from us.</p></header>
+    <section class="tool"><h2>First: Intro to SQL</h2><p>About 3 hours. You will know most of it already: SELECT, WHERE, GROUP BY, HAVING, ORDER BY, WITH and JOIN. That makes it a good way to get used to Kaggle.</p><p>${out('https://www.kaggle.com/learn/intro-to-sql', 'Open Intro to SQL on Kaggle')}</p></section>
+    <section class="tool"><h2>Then: Advanced SQL</h2><p>About 4 hours. More on joins and UNION, window functions, columns that hold a list, and how to write queries that read less data.</p><p>${out('https://www.kaggle.com/learn/advanced-sql', 'Open Advanced SQL on Kaggle')}</p></section>
+    <section class="tool"><h2>What will look different there</h2><ol class="how"><li>You need a free Kaggle account.</li><li>The exercises use BigQuery, Google's type of SQL. Table names are long and stand between backticks, like <code>\`project.dataset.table\`</code>.</li><li>You work in a notebook, which is a page with boxes of Python code. Your query goes between the quotes in a box, and you press Run on it. You don't need to know Python: change only the part they ask for.</li><li>Do every exercise in a course. Kaggle gives you the certificate when they are all done.</li></ol></section>
+    <section class="tool"><h2>Then pick a dataset of your own</h2><p>Kaggle has many free datasets. Choose one about something you like, write down three questions, and answer them with SQL. Check the license on the dataset's page before you share it.</p><p>${out('https://www.kaggle.com/datasets', 'Look at the datasets on Kaggle')}</p></section>
+    <p class="keepit">Data Reps is not part of Kaggle. We last checked these courses in December 2026, so times and lessons may have changed.</p>`);
+  },
   review() {
     const list = due().slice(0, 10), u = focus('Review'); let i = 0, right = 0;
     const step = () => {
@@ -470,12 +498,13 @@ const PAGES = {
       exercise(e, u.stage, u.foot, { review: true, tag: `From <a href="#lesson-${e.l.id}">${esc(e.l.t)}</a>${inType(e)}`, next: ok => { if (ok) right++; i++; step(); }, skip: () => { i++; step(); } }); enter(u.stage);
     }; step();
   },
-  query() {
-    const u = focus('Free query'), T = u.stage; $('.prog').hidden = true; let type = TYPES.includes(draft('fqt')) ? draft('fqt') : typesOn()[0], busy = false;
-    T.innerHTML = `<div class="qq"><h2 class="q">Ask the shop database anything</h2><p>You can't break it. Try this one: which city spends the most?</p></div><div class="work"><fieldset class="kinds"><legend>Type of SQL</legend><div class="seg">${TYPES.map(t => `<label><input type="radio" name="kind" value="${t}" ${t === type ? 'checked' : ''}><span>${tn(t)}</span></label>`).join('')}</div></fieldset>${schemaHTML()}${editor('fq', 'SQL query', type)}</div>`; T.classList.add('duo');
-    const t = $('#fq'), out = $('.out', T); t.value = draft('fq') || 'SELECT *\nFROM orders\nLIMIT 10;'; const paint = colour(t); t.addEventListener('input', () => { draft('fq', t.value); paint(); });
+  query(data) {
+    if (!REAL[data]) data = '';
+    const own = data ? 'fq.' + data : 'fq', u = focus(data ? REAL[data].short : 'Free query', 0, data ? '#real-' + data : undefined), T = u.stage; $('.prog').hidden = true; let type = TYPES.includes(draft('fqt')) ? draft('fqt') : typesOn()[0], busy = false;
+    T.innerHTML = `<div class="qq"><h2 class="q">Ask the ${data === 'ipl' ? 'cricket data' : data ? 'shop\'s orders' : 'shop database'} anything</h2><p>You can't break it. Try this one: ${data === 'ipl' ? 'which city had the most matches?' : data ? 'which product sold the most pieces?' : 'which city spends the most?'}</p></div><div class="work"><fieldset class="kinds"><legend>Type of SQL</legend><div class="seg">${TYPES.map(t => `<label><input type="radio" name="kind" value="${t}" ${t === type ? 'checked' : ''}><span>${tn(t)}</span></label>`).join('')}</div></fieldset>${schemaHTML(data)}${editor('fq', 'SQL query', type)}</div>`; T.classList.add('duo');
+    const t = $('#fq'), out = $('.out', T); t.value = draft(own) || `SELECT *\nFROM ${data ? tablesOf(data)[0][0] : 'orders'}\nLIMIT 10;`; const paint = colour(t); t.addEventListener('input', () => { draft(own, t.value); paint(); });
     T.onclick = ev => { const b = ev.target.closest('[data-i]'); if (b) insertAt(t, b.dataset.i); };
-    const run = async () => { if (busy) return; busy = true; out.innerHTML = opening(type); try { const r = await Engines.run(type, 7, t.value.replace(/[‘’]/g, "'")); if (!t.isConnected) return; out.innerHTML = resTable(r); foot(u.foot, [['Run', run]]); out.scrollIntoView({ block: 'nearest' }); } catch (e) { if (!t.isConnected) return; out.innerHTML = ''; const [head, text] = sqlError(e, type); foot(u.foot, [['Run', run]], { tone: 'no', head, body: `<p>${fmt(text)}</p>` }); } finally { busy = false; } };
+    const run = async () => { if (busy) return; busy = true; out.innerHTML = opening(type, data); try { const r = await Engines.run(type, data || 7, t.value.replace(/[‘’]/g, "'")); if (!t.isConnected) return; out.innerHTML = resTable(r); foot(u.foot, [['Run', run]]); out.scrollIntoView({ block: 'nearest' }); } catch (e) { if (!t.isConnected) return; out.innerHTML = ''; const [head, text] = sqlError(e, type, data); foot(u.foot, [['Run', run]], { tone: 'no', head, body: `<p>${fmt(text)}</p>` }); } finally { busy = false; } };
     T.querySelectorAll('[name=kind]').forEach(i => i.onchange = () => { type = i.value; draft('fqt', type); $('.db-name', T).textContent = tn(type); out.innerHTML = ''; foot(u.foot, [['Run', run]]); });
     $('.run', T).onclick = run; foot(u.foot, [['Run', run]]); t.onkeydown = k => { if (k.key === 'Enter' && (k.ctrlKey || k.metaKey)) { k.preventDefault(); run(); } };
   },
@@ -496,7 +525,7 @@ const PAGES = {
     f.onsubmit = ev => { ev.preventDefault(); const p = picked(); if (!p.length) return; saveTypes(p); if (then) render(); else location.hash = 'track-sql'; };
   },
   progress() {
-    const all = Object.values(E), right = k => all.filter(e => e.k === k && sc(e.id)).length, n = doneIn(ORDER), nx = next(), st = streak(), q = right('sql'), f = right('sheet'), some = (x, w) => `${x} ${w}${x === 1 ? '' : 's'}`;
+    const all = Object.values(E), right = k => all.filter(e => e.k === k && sc(e.id)).length, n = doneIn(ORDER), nx = next(), st = streak(), q = right('sql') + Object.keys(docs).filter(k => k.startsWith('e.real-') && docs[k].s).length, f = right('sheet'), some = (x, w) => `${x} ${w}${x === 1 ? '' : 's'}`;
     const marks = [['Finish your first lesson', n > 0], ['Practise 7 days in a row', st >= 7], ['Get 25 queries right', q >= 25], ['Get 25 formulas right', f >= 25], ...TRACKS.map(t => ['Read all of ' + t.name, t.ids.every(i => lessonDone(L[i]))])];
     const days = [...Array(14)].map((_, i) => { const d = new Date(Date.now() - (13 - i) * DAY); return [d, docs['d.' + iso(d)]?.x || 0]; }), tilt = [-4, 3, -2, 4, -3];
     page(`<header><h1>${n ? `${n} of ${ORDER.length} lessons read` : 'Nothing read yet'}</h1><p>${n || totalXP() ? `You have written ${list([[q, 'quer'], [f, 'formula']].filter(x => x[0]).map(([x, w]) => w === 'quer' ? `${x} right quer${x === 1 ? 'y' : 'ies'}` : some(x, 'right formula'))) || 'no queries or formulas yet'}. ${some(totalXP(), 'point')} so far, which is level ${level()}.` : 'What you read, the days you practise and the queries you get right will be kept here.'}</p>${n || !nx ? '' : `<a class="main" href="#lesson-${nx.id}">${totalXP() ? 'Carry on with' : 'Start with'} ${esc(nx.t)}</a>`}</header>
@@ -530,14 +559,32 @@ const PAGES = {
     };
   }
 };
-const end = () => app.append(el(`<footer class="end"><p class="sync" role="status">${esc(syncText)}</p><p>Made by Aayan Nadeem, built with AI tools. All data in the lessons is made up.</p></footer>`));
+const end = () => app.append(el(`<footer class="end"><p class="sync" role="status">${esc(syncText)}</p><p>Made by Aayan Nadeem, built with AI tools. All data in the lessons is made up. The <a class="u" href="#real">real datasets</a> name their sources.</p></footer>`));
+/* real data: progress is kept for each type of SQL, like in the lessons */
+const REALS = Object.keys(REAL), sum = a => a.reduce((x, y) => x + y, 0), realId = (k, i, t) => `real-${k}.${i}${TAG[t] ? '@' + TAG[t] : ''}`;
+const realDid = (k, i) => typesOn().some(t => sc(realId(k, i, t))), realDone = k => REAL[k].qs.filter((_, i) => realDid(k, i)).length;
+const realRows = () => REALS.map(k => `<li><a href="#real-${k}"><strong>${esc(REAL[k].name)}</strong><small>${esc(REAL[k].about)}</small><span>${realDone(k)} of ${REAL[k].qs.length}</span></a></li>`).join('');
+function realQuestion(k, i) {
+  const D = REAL[k], q = D.qs[i], T = typesOn(), u = focus(D.short, 0, '#real-' + k), of = (x, t) => typeof x === 'object' ? x[t] : x;
+  const go = j => location.hash = j < D.qs.length ? `real-${k}.${j}` : 'real-' + k;
+  u.set(i / D.qs.length); u.clk.textContent = `Question ${i + 1} of ${D.qs.length}`;
+  const draw = t => {
+    draft('realt', t);
+    exercise({ ...q, k: 'sql', id: realId(k, i, t), l: { id: 'real-' + k }, data: k, types: [t], hint: of(q.hint, t), sol: of(q.sol, t), out: REAL_OUT[k][i] }, u.stage, u.foot, { tag: `${q.level}${T.length > 1 ? '' : `, in ${tn(t)}`}`, next: () => go(i + 1), skip: () => go(i + 1) });
+    if (T.length > 1) {
+      const f = el(`<fieldset class="kinds"><legend>Type of SQL</legend><div class="seg">${T.map(x => `<label><input type="radio" name="kind" value="${x}" ${x === t ? 'checked' : ''}><span>${tn(x)}</span></label>`).join('')}</div></fieldset>`);
+      f.onchange = ev => { draw(ev.target.value); $('.kinds :checked', u.stage).focus(); }; $('.work', u.stage).prepend(f);
+    }
+  };
+  draw(T.includes(draft('realt')) ? draft('realt') : T[0]); enter(u.stage);
+}
 const NAV = [['home', 'Today'], ['plan', 'Plan'], ['practice', 'Practice'], ['progress', 'Progress']];
 function render(stay) {
   path();
-  const r = route(), m = /^(lesson|track)-(.+)$/.exec(r), y = scrollY, tab = m ? 'home' : r === 'tools' ? 'practice' : r;
+  const r = route(), m = /^(lesson|track|real|query)-(.+)$/.exec(r), y = scrollY, tab = /^(real|next|tools|query)/.test(r) ? 'practice' : m ? 'home' : r;
   if (!isFocus(r)) { from = r; document.body.classList.remove('focus'); }
   $('#nav').innerHTML = NAV.map(([h, t]) => `<a href="#${h}" ${h === tab ? 'aria-current="page"' : ''}>${t}</a>`).join(''); $('.in-link').textContent = me ? me.name : 'Log in';
-  if (m) PAGES[m[1]](m[2]); else (/^(plan|practice|progress|review|query|account|tools|types)$/.test(r) ? PAGES[r] : PAGES.home)();
+  if (m) PAGES[m[1]](m[2]); else (/^(plan|practice|progress|review|query|account|tools|types|real|next)$/.test(r) ? PAGES[r] : PAGES.home)();
   if (!isFocus(r)) end();
   scrollTo({ top: stay ? y : 0 });
 }
