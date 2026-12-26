@@ -2,11 +2,14 @@
 const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const fmt = s => esc(s).replace(/\[\[(.+?)\]\]/g, (_, c) => '<code>' + c + '</code>').replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
-const block = s => s.startsWith('pic:') ? PIC.html(s.slice(4)) : s.startsWith('sql:') ? `<pre>${esc(s.slice(4))}</pre>` : s.startsWith('f:') ? `<p class="formula">${fmt(s.slice(2))}</p>` : `<p>${fmt(s)}</p>`;
+/* SQL in the colours that most SQL tools use */
+const WORD = /(--[^\n]*|\/\*[\s\S]*?\*\/)|('(?:[^']|'')*'?)|\b(\d+(?:\.\d+)?)\b|\b(SELECT|DISTINCT|FROM|WHERE|AND|OR|NOT|IN|IS|NULL|LIKE|ILIKE|BETWEEN|LEFT|RIGHT|INNER|FULL|CROSS|OUTER|JOIN|ON|USING|GROUP|ORDER|BY|HAVING|LIMIT|OFFSET|AS|ASC|DESC|CASE|WHEN|THEN|ELSE|END|WITH|UNION|ALL|EXISTS|OVER|PARTITION|ROWS|INTERVAL|DATE)\b/gi;
+const hl = q => { let o = '', i = 0; q.replace(WORD, (m, c, t, n, w, at) => { o += esc(q.slice(i, at)) + `<i class="${c ? 'hc' : t ? 'ht' : n ? 'hn' : 'hk'}">${esc(m)}</i>`; i = at + m.length; }); return o + esc(q.slice(i)); };
+const block = s => s.startsWith('pic:') ? PIC.html(s.slice(4)) : s.startsWith('sql:') ? `<pre class="code">${hl(s.slice(4))}</pre>` : s.startsWith('f:') ? `<p class="formula">${fmt(s.slice(2))}</p>` : `<p>${fmt(s)}</p>`;
 const el = (html) => { const t = document.createElement('template'); t.innerHTML = html.trim(); return t.content.firstElementChild; };
 const nf = (n, d = 2) => !isFinite(n) ? 'No limit' : (+n.toFixed(Math.abs(n) >= 1000 ? 0 : d)).toLocaleString('en-IN', { maximumFractionDigits: d }).replace('-', '−');
 const unit = (n, u) => !isFinite(n) ? 'No limit' : u === '₹' ? (n < 0 ? '−₹' : '₹') + nf(Math.abs(n)) : nf(n) + (u === '%' ? '%' : u ? ' ' + u : '');
-const app = $('#app'), DAY = 864e5, GOAL = 60;
+const app = $('#app'), DAY = 864e5;
 const iso = (d = new Date()) => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
 
 /* lessons by id */
@@ -143,8 +146,6 @@ const doneAt = l => Math.max(...l.do.map(e => ex(e.id)?.f || ex(e.id)?.t || 0));
 const skipped = t => !!docs['skip.' + t.id]?.x;
 const path = () => { setTypes(typesOn()); TRACKS.forEach(t => t.ids = t.all.filter(i => !only(L[i]) && (!skipped(t) || !t.intro.includes(i) || lessonDone(L[i])))); ORDER.splice(0, ORDER.length, ...TRACKS.flatMap(t => t.ids)); };
 const skip = (t, x) => { put('skip.' + t.id, { x }); render(true); };
-/* percent of the whole course, by practice finished */
-const percent = plus => ORDER.reduce((n, i) => n + (plus?.has(i) ? 1 : lessonScore(L[i])), 0) / ORDER.length * 100;
 const today = () => docs['d.' + iso()] || {};
 const xp = n => put('d.' + iso(), { ...today(), x: (today().x || 0) + n });
 const totalXP = () => Object.keys(docs).filter(k => k.startsWith('d.')).reduce((s, k) => s + (docs[k].x || 0), 0);
@@ -167,10 +168,10 @@ function record(e, ok, o = {}) {
 const draft = (id, v) => { if (v === undefined) return drafts[id]; if (v) drafts[id] = v; else delete drafts[id]; LS.set('il.drafts', drafts); };
 
 /* ---------- database, tables and pivots ---------- */
-const opening = t => `<p class="mute">${Engines.ready(t) ? 'Running your query.' : t === 'sqlite' ? 'Opening the practice database. The first time takes a few seconds.' : `Opening ${tn(t)}. The first time it downloads ${Engines.TYPES[t].size}, so it can take a while.`}</p>`;
+const opening = t => `<p class="st">${Engines.ready(t) ? 'Running your query.' : t === 'sqlite' ? 'Opening the practice database. The first time takes a few seconds.' : `Opening ${tn(t)}. The first time it downloads ${Engines.TYPES[t].size}, so it can take a while.`}</p>`;
 /* what to say after a question's number: which type of SQL it is checked in */
 const inType = e => e.k !== 'sql' || !e.types || (e.types.length === 1 && e.types[0] === 'sqlite' && typesOn().length === 1) ? '' : e.types.length > 1 ? `, the same in ${list(e.types.map(tn))}` : `, in ${tn(e.types[0])}`;
-const resTable = r => !r.columns.length ? '<p class="mute">No rows came back.</p>' : `<div class="scroll"><table class="res"><thead><tr>${r.columns.map(c => `<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>${r.values.slice(0, 12).map(v => `<tr>${v.map(x => `<td>${x == null ? '<i>NULL</i>' : esc(x)}</td>`).join('')}</tr>`).join('')}</tbody></table></div><p class="mute">${r.values.length} row${r.values.length === 1 ? '' : 's'}${r.values.length > 12 ? ', showing the first 12' : ''}</p>`;
+const resTable = r => !r.columns.length ? '<p class="st">No rows came back.</p>' : `<div class="scroll"><table class="res"><thead><tr><th class="rn"></th>${r.columns.map((c, i) => `<th${typeof r.values.find(v => v[i] != null)?.[i] === 'number' ? ' class="n"' : ''}>${esc(c)}</th>`).join('')}</tr></thead><tbody>${r.values.slice(0, 12).map((v, i) => `<tr><th class="rn">${i + 1}</th>${v.map(x => `<td${typeof x === 'number' ? ' class="n"' : ''}>${x == null ? '<i>NULL</i>' : esc(x)}</td>`).join('')}</tr>`).join('')}</tbody></table></div><p class="st">${r.values.length} row${r.values.length === 1 ? '' : 's'} returned${r.values.length > 12 ? ', the first 12 are shown' : ''}</p>`;
 const schemaHTML = () => `<details><summary>Tables and columns</summary><p class="mute">Tap a name to add it to your query. Sample data, made up for practice.</p>${Object.entries(SampleDB.schema).map(([t, c]) => `<div class="keys"><button data-i="${t}"><b>${t}</b></button>${c.map(x => x.split(' ')[0]).map(x => `<button data-i="${x}">${x}</button>`).join('')}</div>`).join('')}</details>`;
 const insertAt = (inp, t) => { const a = inp.selectionStart ?? inp.value.length, b = inp.selectionEnd ?? a; inp.value = inp.value.slice(0, a) + t + inp.value.slice(b); inp.focus(); inp.setSelectionRange(a + t.length, a + t.length); inp.dispatchEvent(new Event('input')); };
 const dshow = n => { const d = new Date((n - 25569) * DAY); return `${d.getUTCDate()} ${'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ')[d.getUTCMonth()]} ${d.getUTCFullYear()}`; };
@@ -183,50 +184,44 @@ const calcPivot = (g, w) => {
 };
 const PRAISE = ['Correct', 'That\'s right', 'Yes', 'Good, that works'];
 const praise = () => PRAISE[Math.floor(Math.random() * PRAISE.length)];
-const solText = e => e.k === 'num' ? `<p>Answer: <b>${unit(e.a, e.u)}</b></p>` : e.k === 'sql' ? `<pre>${esc(pretty(e.sol))}</pre>` : e.k === 'sheet' ? `<pre>${esc(e.sol)}</pre>` : e.k === 'pivot' ? `<p>Rows: ${e.want.rows}. Columns: ${e.want.cols || 'none'}. Values: ${e.want.vals}. Summarise by: ${e.want.by}.</p>` : e.k === 'tap' ? `<p>${esc(partName(e, e.a))}</p>` : '';
+const solText = e => e.k === 'num' ? `<p>Answer: <b>${unit(e.a, e.u)}</b></p>` : e.k === 'sql' ? `<pre class="code">${hl(pretty(e.sol))}</pre>` : e.k === 'sheet' ? `<pre>${esc(e.sol)}</pre>` : e.k === 'pivot' ? `<p>Rows: ${e.want.rows}. Columns: ${e.want.cols || 'none'}. Values: ${e.want.vals}. Summarise by: ${e.want.by}.</p>` : e.k === 'tap' ? `<p>${esc(partName(e, e.a))}</p>` : '';
 const partName = (e, h) => e.pic ? PIC.name(e.pic, h) || 'a cell' : e.by === 'col' ? `the ${h} column` : e.by === 'row' ? `the row of ${e.tbl[h][1]}` : h.startsWith('col:') ? 'column ' + h.slice(4) : h.startsWith('row:') ? 'row ' + h.slice(4) : 'cell ' + h;
 const pretty = q => q.replace(/ (FROM|WHERE|GROUP BY|HAVING|ORDER BY|LIMIT|LEFT JOIN|JOIN) /g, (m, k, i, s) => { const open = (s.slice(0, i).match(/\(/g) || []).length - (s.slice(0, i).match(/\)/g) || []).length; return open || (k === 'JOIN' && s.slice(i - 5, i) === ' LEFT') ? m : '\n' + k + ' '; }).replace(/\) SELECT/, ')\nSELECT');
 
 /* ---------- small pieces ---------- */
-const PATHS = {
-  home: '<path d="M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"/>', plan: '<rect x="4" y="5" width="16" height="15" rx="3"/><path d="M4 10h16M8 3v4M16 3v4"/>', practice: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4"/>', progress: '<circle cx="12" cy="8" r="4"/><path d="M4.5 20c1-4 4-6 7.500-6s6.500 2 7.500 6"/>',
-  x: '<path d="M6 6l12 12M18 6L6 18"/>', back: '<path d="M14.500 5.500L8 12l6.500 6.500"/>', go: '<path d="M9.500 5.500L16 12l-6.500 6.500"/>', check: '<path d="M5 12.500l4.500 4.500L19 7.500"/>',
-  sql: '<ellipse cx="12" cy="6" rx="7.500" ry="3"/><path d="M4.500 6v12c0 1.700 3.300 3 7.500 3s7.500-1.300 7.500-3V6M4.500 12c0 1.700 3.300 3 7.500 3s7.500-1.300 7.500-3"/>', sheets: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M4 9.500h16M4 15h16M10 4v16"/>',
-  cloud: '<path d="M7 18.500a4.500 4.500 0 0 1-.6-8.960 6 6 0 0 1 11.500 1.500A3.800 3.800 0 0 1 17.500 18.500z"/>', chart: '<path d="M4 20h16M7.500 16v-5M12 16V6M16.500 16v-8"/>', funnel: '<path d="M4 5h16l-6 7.500V19l-4-2v-4.500z"/>',
-  laptop: '<rect x="5" y="5" width="14" height="10" rx="2"/><path d="M2.500 19h19"/>',
-  review: '<path d="M5 12a7 7 0 0 1 12.300-4.600L20 10M20 4.500V10h-5.500M19 12a7 7 0 0 1-12.300 4.600L4 14M4 19.500V14h5.500"/>'
-};
+const PATHS = { x: '<path d="M6 6l12 12M18 6L6 18"/>', back: '<path d="M14.500 5.500L8 12l6.500 6.500"/>', check: '<path d="M5 12.500l4.500 4.500L19 7.500"/>', tick: '<path d="M3 13c3 2.500 5 5 7 8C13 13 17 6 22 2"/>' };
 const icon = (n, c = '') => `<svg class="i ${c}" viewBox="0 0 24 24" aria-hidden="true">${PATHS[n]}</svg>`;
-const flame = '<svg class="i full" viewBox="0 0 24 24" aria-hidden="true"><path d="M12.500 2c.6 3.600-1 5-2.600 7C8.900 8.500 8.600 7.500 8.700 6.300 6.300 8.300 5 10.900 5 13.800 5 18.300 8.100 22 12 22s7-3.300 7-7.800C19 9 15.500 5.500 12.500 2z"/></svg>';
-const bolt = '<svg class="i full" viewBox="0 0 24 24" aria-hidden="true"><path d="M13.500 2L4.500 13.500H11L10 22l9.500-12H13z"/></svg>';
-const ring = (p, size, from = p) => { const r = 44, c = 2 * Math.PI * r;
-  return `<div class="ring" style="width:${size}px" role="img" aria-label="${Math.round(p)} percent of the course done"><svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="${r}"/><circle class="arc" cx="50" cy="50" r="${r}" stroke-dasharray="${c}" stroke-dashoffset="${c * (1 - from / 100)}" data-to="${c * (1 - Math.min(100, p) / 100)}"${p < .1 ? ' style="opacity:0"' : ''}/></svg><b>${Math.round(p)}<small>%</small></b></div>`; };
-const sweep = root => setTimeout(() => root.querySelectorAll('.arc').forEach(a => a.style.strokeDashoffset = a.dataset.to), 80);
-const meter = p => `<span class="meter"><i style="width:${Math.min(100, p)}%"></i></span>`;
 /* bottom bar of a lesson: feedback on top, one main button */
 function foot(host, btns, o = {}) {
   host.className = 'foot ' + (o.tone || '');
   if (!host.firstChild) host.innerHTML = '<div><div class="msg" role="status"></div><div class="btns"></div></div>';
-  $('.msg', host).innerHTML = o.head ? `<strong>${o.tone === 'ok' ? icon('check') : ''}${esc(o.head)}</strong>${o.body || ''}` : '';
+  $('.msg', host).innerHTML = o.head ? `<strong>${o.tone === 'ok' ? icon('tick') : ''}${esc(o.head)}</strong>${o.body || ''}` : '';
   const b = $('.btns', host); b.innerHTML = '';
   btns.filter(Boolean).forEach(([t, f, c = 'go', aria]) => { const x = el(`<button class="${c}"${aria ? ` aria-label="${aria}"` : ''}>${t}</button>`); x.onclick = f; b.append(x); });
 }
 let from = 'home';
 /* full-screen layout for lessons and reviews */
-function focus(close = '#' + from) {
-  document.body.classList.add('focus');
-  app.innerHTML = `<div class="top"><a class="ico" href="${close}" aria-label="Close">${icon('x')}</a><div class="prog" role="progressbar" aria-valuemin="0" aria-valuemax="100"><i></i></div><span class="clk"></span></div><div class="stage" tabindex="-1"></div><div class="foot"></div>`;
+function focus(title, book, close = '#' + from) {
+  document.body.classList.add('focus'); const c = book && CLOTH[book.id][0];
+  app.innerHTML = `<div class="top${c === 'mustard' ? ' pale' : ''}" style="--cloth:var(--${c || 'green'})"><div><a class="ico" href="${close}" aria-label="Close">${icon('x')}</a><b>${esc(title)}</b><span class="clk"></span></div><div class="prog" role="progressbar" aria-label="How far you are" aria-valuemin="0" aria-valuemax="100"><i></i></div></div><div class="stage" tabindex="-1"></div><div class="foot"></div>`;
   const bar = $('.prog'), i = $('i', bar);
-  return { stage: $('.stage'), foot: $('.foot'), clk: $('.clk'), set: p => { i.style.width = p * 100 + '%'; bar.setAttribute('aria-valuenow', Math.round(p * 100)); } };
+  return { stage: $('.stage'), foot: $('.foot'), clk: $('.clk'), set: p => { i.style.transform = `scaleX(${p})`; bar.setAttribute('aria-valuenow', Math.round(p * 100)); } };
 }
-const enter = s => { s.classList.remove('in'); void s.offsetWidth; s.classList.add('in'); scrollTo({ top: 0 }); s.focus({ preventScroll: true }); };
+const enter = s => { s.classList.toggle('duo', !!$('.work', s)); s.classList.remove('in'); void s.offsetWidth; s.classList.add('in'); scrollTo({ top: 0 }); s.focus({ preventScroll: true }); };
 
 /* ---------- exercises ---------- */
+/* the SQL editor: a real text box, with the coloured text and the line numbers drawn behind it */
+const editor = (id, label, type, keys = '') => `<div class="app"><div class="bar2"><button class="run">Run</button><span class="db-name">${tn(type)}</span></div><div class="ed"><div class="ln" aria-hidden="true"></div><div class="tx"><pre class="back" aria-hidden="true"></pre><textarea id="${id}" rows="6" wrap="off" autocapitalize="off" autocomplete="off" spellcheck="false" aria-label="${label}" placeholder="SELECT ..."></textarea></div></div>${keys}<div class="out" role="status"></div></div>`;
+function colour(t) {
+  const back = t.previousElementSibling, ln = t.closest('.ed').firstChild, move = () => back.style.transform = `translateX(${-t.scrollLeft}px)`;
+  const paint = () => { const n = Math.max(6, t.value.split('\n').length); t.rows = n; back.innerHTML = hl(t.value); ln.textContent = Array.from({ length: n }, (_, i) => i + 1).join('\n'); move(); };
+  t.onscroll = move; paint(); return paint;
+}
 const SAMPLE = '<p class="mute">Sample data, made up for practice.</p>';
 function exercise(e, stage, host, o = {}) {
   /* o.review, o.next(right) after a finished answer, o.tag above the question, o.skip */
-  let shown = false, over = false;
-  stage.innerHTML = `${o.tag ? `<p class="tag">${o.tag}</p>` : ''}<h2 class="q">${fmt(e.q)}</h2><div class="work"></div><div class="after"></div><div class="links"></div>`;
+  let shown = false, over = false; const first = /^(start-|sql-1$|sheet-1$)/.test(e.l.id);
+  stage.innerHTML = `<div class="qq">${o.tag ? `<p class="tag">${o.tag}</p>` : ''}<h2 class="q">${fmt(e.q)}</h2></div><div class="work"></div><div class="after"></div><div class="links"></div>`;
   const work = $('.work', stage), links = $('.links', stage), after = $('.after', stage);
   const link = (t, f) => { const b = el(`<button class="plain">${t}</button>`); b.onclick = f; links.append(b); return b; };
   const end = ok => foot(host, [['Continue', () => o.next(ok)]], { tone: ok ? 'ok' : 'no', head: ok ? shown ? 'Right, for half marks' : praise() : 'Not this one', body: `<p>${fmt(e.why)}</p>` });
@@ -286,7 +281,7 @@ function exercise(e, stage, host, o = {}) {
     },
     sheet() {
       const [tr, tc] = Formula.cell(e.cell), n = e.fill || 0, g = e.g.map(r => r.slice()); while (g.length < tr + n + 1) g.push([]); g.forEach(r => { while (r.length < tc + 1) r.push(''); });
-      work.innerHTML = gridHTML(g, { pick: 1 }) + `<div class="fx"><b>${e.cell}</b><input id="fx" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="=" aria-label="Formula for ${e.cell}"></div><div class="keys">${['=', '(', ')', ':', ',', '"', '$', '&', '>', '<', '/', '*'].map(c => `<button data-i="${esc(c)}">${esc(c)}</button>`).join('')}</div><p class="mute">Tap a cell to add it to your formula. Sample data, made up for practice.</p>`;
+      work.innerHTML = `<div class="app"><div class="fx"><b>${e.cell}</b><i aria-hidden="true">fx</i><input id="fx" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="=" aria-label="Formula for ${e.cell}"></div>${gridHTML(g, { pick: 1 })}</div><div class="keys">${['=', '(', ')', ':', ',', '"', '$', '&', '>', '<', '/', '*'].map(c => `<button data-i="${esc(c)}">${esc(c)}</button>`).join('')}</div><p class="mute">Tap a cell to add it to your formula. ${first ? 'The letters, row numbers and formula bar are the same in Google Sheets and Excel.' : 'Sample data, made up for practice.'}</p>`; work.querySelectorAll('thead th')[tc + 1].classList.add('hot'); work.querySelectorAll('tbody th')[tr].classList.add('hot');
       const inp = $('#fx', work), td = i => $(`[data-c="${Formula.colName(tc)}${tr + 1 + i}"]`, work);
       inp.value = draft(e.id) || '';
       const val = () => { const v = inp.value.replace(/[“”]/g, '"').trim(); return v && v[0] !== '=' ? '=' + v : v; };
@@ -310,10 +305,11 @@ function exercise(e, stage, host, o = {}) {
       main = [['Check', check]]; help();
     },
     sql() {
-      work.innerHTML = `${e.timer ? '<p class="mute tick"></p>' : ''}${schemaHTML()}<textarea id="sql" class="code" rows="6" autocapitalize="off" autocomplete="off" spellcheck="false" aria-label="Your SQL query" placeholder="SELECT ..."></textarea><div class="keys">${['SELECT ', 'FROM ', 'WHERE ', 'GROUP BY ', 'ORDER BY ', 'JOIN ', 'COUNT(*)', "'"].map(c => `<button data-i="${esc(c)}">${esc(c.trim())}</button>`).join('')}</div><div class="out" role="status"></div>`;
-      const inp = $('#sql', work), out = $('.out', work); inp.value = draft(e.id) || (!o.review && e.start) || ''; inp.oninput = () => { draft(e.id, inp.value); if (!over) idle(); };
+      const type = e.types?.[0] || 'sqlite';
+      work.innerHTML = `${e.timer ? '<p class="mute tick"></p>' : ''}${schemaHTML()}${editor('sql', 'Your SQL query', type, `<div class="keys">${['SELECT ', 'FROM ', 'WHERE ', 'GROUP BY ', 'ORDER BY ', 'JOIN ', 'COUNT(*)', "'"].map(c => `<button data-i="${esc(c)}">${esc(c.trim())}</button>`).join('')}</div>`)}${first ? '<p class="mute">Real SQL tools look this plain too, so you will feel at home in them.</p>' : ''}`;
+      const inp = $('#sql', work), out = $('.out', work); inp.value = draft(e.id) || (!o.review && e.start) || ''; const paint = colour(inp); inp.addEventListener('input', () => { draft(e.id, inp.value); paint(); if (!over) idle(); });
       work.onclick = ev => { const b = ev.target.closest('[data-i]'); if (b) insertAt(inp, b.dataset.i); };
-      const type = e.types?.[0] || 'sqlite'; let busy = false;
+      let busy = false;
       const go = async check => {
         if (busy) return; const q = inp.value.replace(/[‘’]/g, "'").trim(); if (!q) return ask('Write a query first');
         out.innerHTML = opening(type); busy = true;
@@ -321,14 +317,14 @@ function exercise(e, stage, host, o = {}) {
           await new Promise(r => setTimeout(r, 0));
           if (!check || over) { const r = await Engines.run(type, 7, q); if (!inp.isConnected) return; out.innerHTML = resTable(r); if (!over) idle(); out.scrollIntoView({ block: 'nearest' }); return; }
           const r = await Engines.check(type, q, e.sol, e.ordered); if (!inp.isConnected || over) return; out.innerHTML = resTable(r.out);
-          if (r.ok) { inp.blur(); draft(e.id, ''); win(shown ? '' : `<details><summary>Compare with another way to write it</summary><pre>${esc(pretty(e.sol))}</pre></details>`, q); } else lose('Not yet', type === 'mysql' && /\|\|/.test(q.replace(/'[^']*'/g, '')) ? 'In MySQL, two lines mean OR, so they don\'t join text. Use [[CONCAT]].' : r.why);
+          if (r.ok) { inp.blur(); draft(e.id, ''); win(shown ? '' : `<details><summary>Compare with another way to write it</summary><pre class="code">${hl(pretty(e.sol))}</pre></details>`, q); } else lose('Not yet', type === 'mysql' && /\|\|/.test(q.replace(/'[^']*'/g, '')) ? 'In MySQL, two lines mean OR, so they don\'t join text. Use [[CONCAT]].' : r.why);
           out.scrollIntoView({ block: 'nearest' });
         } catch (err) { if (!inp.isConnected) return; out.innerHTML = ''; const [head, text] = sqlError(err, type); if (check && !over && !err.load) lose(head, text); else foot(host, over ? [['Continue', () => o.next(true)]] : main, { tone: 'no', head, body: `<p>${fmt(text)}</p>` }); }
         finally { busy = false; }
       };
       inp.onkeydown = k => { if (k.key === 'Enter' && (k.ctrlKey || k.metaKey)) { k.preventDefault(); go(true); } };
       if (e.timer) { const c = $('.tick', work), t0 = Date.now(), tick = () => { const s = Math.floor((Date.now() - t0) / 1000); c.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}, aim for under ${e.timer} minutes`; }; tick(); const iv = setInterval(() => { if (!c.isConnected || over) return clearInterval(iv); tick(); }, 1000); }
-      main = [['Run', () => go(false), ''], ['Check', () => go(true)]]; help();
+      $('.run', work).onclick = () => go(false); main = [['Check', () => go(true)]]; help();
     }
   })[e.k]();
   if (o.skip) link('Skip for now', o.skip);
@@ -349,7 +345,6 @@ const sqlError = (e, type) => { const m = String(e.message || e); return e.load 
 const next = () => L[ORDER.find(id => !lessonDone(L[id]))];
 const trackOf = id => TRACKS.find(t => t.all.includes(id));
 const doneIn = ids => ids.filter(i => lessonDone(L[i])).length;
-const LOOK = { sql: ['sql', 'sql'], psql: ['funnel', 'sql'], sheet: ['sheets', 'sheets'], xl: ['chart', 'sheets'] };  // icon, drawing
 const dmy = (d, o = { day: 'numeric', month: 'long' }) => d.toLocaleDateString('en-GB', o);
 function schedule() {
   const s = set(), rem = ORDER.filter(i => !lessonDone(L[i])), d0 = new Date(); d0.setHours(12, 0, 0, 0);
@@ -365,9 +360,9 @@ function schedule() {
 /* ---------- pages ---------- */
 const route = () => decodeURIComponent(location.hash.slice(1)) || 'home';
 const isFocus = r => /^(lesson-|review|query)/.test(r);
-const page = html => { app.innerHTML = `<div class="page">${html}</div>`; sweep(app); };
+const page = html => { app.innerHTML = `<div class="page">${html}</div>`; };
 const state = l => lessonDone(l) ? 'done' : l === next() ? 'now' : lessonScore(l) ? 'half' : '';
-const lessonRow = (l, o = {}) => { const s = state(l); return `<li class="${s}"><a href="#lesson-${l.id}"><span class="node">${s === 'done' ? icon('check') : ''}</span><span><strong>${esc(l.t)}</strong>${o.sub ? `<small>${o.sub}</small>` : ''}</span><small>${s === 'done' ? 'Done' : l.min + ' min'}</small></a></li>`; };
+const lessonRow = (l, o = {}) => { const s = state(l); return `<li class="${s}"><a href="#lesson-${l.id}">${o.n ? `<i class="num">${s === 'done' ? icon('tick') : o.n}</i>` : ''}<span><strong>${esc(l.t)}</strong>${o.sub ? `<small>${o.sub}</small>` : ''}</span><small>${s === 'done' ? 'Read' : s === 'now' && o.n ? 'You are here' : l.min + ' min'}</small></a></li>`; };
 const CLOTH = { sql: ['green', 194], psql: ['ox', 186], sheet: ['mustard', 204], xl: ['slate', 192] };   // colour and height of each book
 const PAGES = {
   home() {
@@ -386,8 +381,11 @@ const PAGES = {
     if (intro) $('#skip').onclick = () => skip(now, 1);
   },
   track(id) {
-    const t = TRACKS.find(x => x.id === id); if (!t) return PAGES.home(); const n = doneIn(t.ids);
-    page(`<a class="up" href="#home">${icon('back')}Today</a><header><h1>${esc(t.name)}</h1><p>${esc(t.goal)}</p><div class="count">${meter(n / t.ids.length * 100)}<small>${n} of ${t.ids.length} done</small></div>${isSQL(t.all.at(-1)) && (docs.types || sqlDone()) ? `<p class="mute kind">You are learning ${list(typesOn().map(tn))}. <a class="ext" href="#types">Add or change a type</a></p>` : ''}</header>${t.intro.length ? `<div class="group"><h2>New to this? Start here</h2>${t.intro.every(i => lessonDone(L[i])) ? '' : `<button class="plain" id="skip">${skipped(t) ? 'Bring it back' : 'Skip these'}</button>`}</div>${skipped(t) && !t.ids.some(i => t.intro.includes(i)) ? '<p class="mute">You skipped the introduction.</p>' : `<ol class="rail">${t.ids.filter(i => t.intro.includes(i)).map(i => lessonRow(L[i])).join('')}</ol>`}<div class="group"><h2>Lessons</h2></div>` : ''}<ol class="rail">${t.ids.filter(i => !t.intro.includes(i)).map(i => lessonRow(L[i])).join('')}</ol>`);
+    const t = TRACKS.find(x => x.id === id); if (!t) return PAGES.home(); const n = doneIn(t.ids), c = CLOTH[id][0], gone = skipped(t) && !t.ids.some(i => t.intro.includes(i));
+    const rows = f => t.ids.map((i, k) => f(i) ? lessonRow(L[i], { n: k + 1 }) : '').join(''), open = t.ids.find(i => !lessonDone(L[i]));
+    page(`<a class="up" href="#home">${icon('back')}The shelf</a><article class="opened"><header class="${c === 'mustard' ? 'pale' : ''}" style="--cloth:var(--${c});--p:${(n / t.ids.length).toFixed(2)}"><i class="ribbon" aria-hidden="true"></i><h1>${esc(t.name)}</h1><p>${esc(t.goal)}</p><p>${n === t.ids.length ? `All ${n} lessons read.` : `${n} of ${t.ids.length} lessons read.`}</p>${open ? `<a class="main" href="#lesson-${open}">${n ? 'Carry on' : 'Start'} with ${esc(L[open].t)}</a>` : ''}</header>
+    <div class="contents"><h2>Contents</h2>${isSQL(t.all.at(-1)) && (docs.types || sqlDone()) ? `<p class="mute kind">You are learning ${list(typesOn().map(tn))}. <a class="u" href="#types">Add or change a type</a></p>` : ''}
+    ${t.intro.length ? `<div class="group"><h3>If you are new to this</h3>${t.intro.every(i => lessonDone(L[i])) ? '' : `<button class="plain" id="skip">${skipped(t) ? 'Bring it back' : 'Skip these'}</button>`}</div>${gone ? '<p class="mute">You skipped the introduction.</p>' : `<ol class="rows">${rows(i => t.intro.includes(i))}</ol>`}<div class="group"><h3>Lessons</h3></div>` : ''}<ol class="rows">${rows(i => !t.intro.includes(i))}</ol></div></article>`);
     if ($('#skip')) $('#skip').onclick = () => skip(t, skipped(t) ? 0 : 1);
   },
   lesson(id) {
@@ -412,15 +410,15 @@ const PAGES = {
       ask = l.do.filter(e => l.alt[e.j] && e.types.some(t => missing.has(t)));
     } else if (l.ex) steps.push({ k: 'ex' });
     const Q = steps.length; ask.forEach((e, i) => steps.push({ k: 'do', e, i }));
-    const u = focus(), before = percent(), was = lessonDone(l), N = steps.length;
+    const book = trackOf(id), u = focus(book.name, book), was = lessonDone(l), N = steps.length;
     let at = Math.min(draft('ui.' + id) ?? 0, N); if (was) at = 0;
     const back = () => at > 0 && [icon('back'), () => show(at - 1), 'ico', 'Back'];
     const show = i => {
-      at = i; draft('ui.' + id, i); u.set(i / N); const s = steps[i], T = u.stage;
+      at = i; draft('ui.' + id, i); u.set(i / N); u.clk.textContent = i < N ? `Page ${i + 1} of ${N}` : ''; const s = steps[i], T = u.stage;
       if (!s) return finish();
-      if (s.k === 'learn') { T.innerHTML = `${i ? '' : `<p class="tag">${esc(trackOf(id).name)}</p><h1>${esc(l.t)}</h1><p class="lead">${again ? `You know this lesson from ${list(had.filter(t => !missing.has(t)).map(tn)) || 'another type'}. ${s.b.length ? `Here is what is different in ${list([...missing].map(tn))}` : `Everything in it works in ${list([...missing].map(tn))} too, but ${ask.length > 1 ? ask.length + ' answers are' : 'one answer is'} written differently`}.` : fmt(l.why)}</p>`}<div class="learn">${draw(s.part, s.b)}</div>`; PIC.wire(T); }
+      if (s.k === 'learn') { T.innerHTML = `${i ? '' : `<h1>${esc(l.t)}</h1><p class="lead">${again ? `You know this lesson from ${list(had.filter(t => !missing.has(t)).map(tn)) || 'another type'}. ${s.b.length ? `Here is what is different in ${list([...missing].map(tn))}` : `Everything in it works in ${list([...missing].map(tn))} too, but ${ask.length > 1 ? ask.length + ' answers are' : 'one answer is'} written differently`}.` : fmt(l.why)}</p>`}<div class="learn">${draw(s.part, s.b)}</div>`; PIC.wire(T); }
       if (s.k === 'ex') {
-        const g = l.ex.g || (/^(sheet|xl)$/.test(l.c.id) && l.do.find(e => e.g)?.g); T.innerHTML = `<p class="tag">Example</p><h2 class="q">${fmt(l.ex.q)}</h2>${g ? gridHTML(g) + SAMPLE : ''}<ol class="steps"></ol>`;
+        const g = l.ex.g || (/^(sheet|xl)$/.test(l.c.id) && l.do.find(e => e.g)?.g); T.innerHTML = `<p class="eg">Example</p><h2 class="q">${fmt(l.ex.q)}</h2>${g ? `<div class="app">${gridHTML(g)}</div>` + SAMPLE : ''}<ol class="steps"></ol>`;
         let k = 0; const more = () => { $('.steps', T).append(el(`<li><div>${draw('ex', [k++])}</div></li>`)); foot(u.foot, [back(), k < l.ex.s.length ? ['Next step', () => { more(); $('.steps', T).lastChild.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }] : ['Now you try', () => show(i + 1)]]); }; more(); enter(T); return;
       }
       if (s.k === 'do') exercise(s.e, T, u.foot, { tag: `Question ${s.i + 1} of ${ask.length}${inType(s.e)}`, next: () => { const n = steps.findIndex((x, j) => j > i && x.k === 'do' && (was || !sc(x.e.id))); show(n < 0 ? N : n); }, skip: () => show(i + 1) });
@@ -428,31 +426,31 @@ const PAGES = {
       enter(T);
     };
     const finish = () => {
-      const left = steps.findIndex(s => s.k === 'do' && !sc(s.e.id)), r = percent(), nl = next(), T = u.stage; draft('ui.' + id, 0); u.set(1);
+      const left = steps.findIndex(s => s.k === 'do' && !sc(s.e.id)), nl = next(), T = u.stage; draft('ui.' + id, 0); u.set(1);
       if (left >= 0) { const n = l.do.filter(e => !sc(e.id)).length; T.innerHTML = `<div class="fin"><h1>${n} question${n > 1 ? 's' : ''} left</h1><p class="lead">Finish ${n > 1 ? 'them' : 'it'} to complete this lesson.</p></div>`; foot(u.foot, [['Later', () => location.hash = from, ''], ['Finish now', () => show(left)]]); return enter(T); }
       const half = l.do.filter(e => sc(e.id) < 1).length;
-      T.innerHTML = `<div class="fin"><div class="pop">${ring(r, 176, was ? r : before)}${was ? '' : '<i></i>'.repeat(10)}</div><h1>${was ? 'Practised again' : 'Lesson complete'}</h1><p class="lead">${was ? 'Extra practice counts toward today.' : 'Good work. The next lesson builds on this one.'}</p><p class="mute">${doneIn(ORDER)} of ${ORDER.length} lessons. ${today().x || 0} points today.${half ? ` ${half} question${half > 1 ? 's' : ''} at half marks will come back in review.` : ''}</p></div>`;
-      sweep(T); foot(u.foot, [['Done', () => location.hash = 'home', ''], nl ? ['Next lesson', () => location.hash = 'lesson-' + nl.id] : ['See your progress', () => location.hash = 'progress']]); enter(T);
+      T.innerHTML = `<div class="fin"><p class="stamp${was ? '' : ' new'}"><span>${was ? 'Read again' : 'Read'}</span>${dmy(new Date(), { day: 'numeric', month: 'short', year: 'numeric' })}</p><h1>${esc(l.t)}</h1><p class="lead">${was ? 'Practising again is how it sticks.' : 'Good work. The next lesson builds on this one.'}</p><p class="mute">${doneIn(book.ids)} of ${book.ids.length} lessons read in ${esc(book.name)}. ${today().x || 0} points today.${half ? ` ${half} question${half > 1 ? 's' : ''} at half marks will come back in review.` : ''}</p></div>`;
+      foot(u.foot, [['Done', () => location.hash = 'home', ''], nl ? ['Next lesson', () => location.hash = 'lesson-' + nl.id] : ['See your progress', () => location.hash = 'progress']]); enter(T);
     };
     show(at);
   },
   plan(all) {
     const s = set(), S = schedule(), fin = ORDER.filter(i => lessonDone(L[i])).sort((a, b) => doneAt(L[b]) - doneAt(L[a]));
     const short = { day: 'numeric', month: 'short' }, days = all === true ? S.days : S.days.slice(0, 7);
-    page(`<header><h1>${S.rem.length ? `Finished around ${dmy(S.last)}` : 'Every lesson is done'}</h1><p>${S.rem.length ? `${S.rem.length} lessons left. Miss a day and the dates move with you.` : 'Keep it fresh with reviews and free queries.'}</p></header>
+    page(`<header><h1>${S.rem.length ? `You finish around ${dmy(S.last)}` : 'Every lesson is done'}</h1><p>${S.rem.length ? `${S.rem.length} lessons left. Miss a day and the dates move with you.` : 'Keep it fresh with reviews and free queries.'}</p></header>
     <div class="set"><fieldset><legend>Lessons a day</legend><div class="seg">${[1, 2, 3, 4].map(n => `<label><input type="radio" name="pace" value="${n}" ${n === s.pace ? 'checked' : ''}><span>${n}</span></label>`).join('')}</div></fieldset><fieldset><legend>Sundays</legend><div class="seg">${[[1, 'Rest'], [0, 'Learn']].map(([v, n]) => `<label><input type="radio" name="rest" value="${v}" ${v === s.rest ? 'checked' : ''}><span>${n}</span></label>`).join('')}</div></fieldset></div>
-    <ol class="days">${days.map((x, i) => `<li><time><b>${i ? dmy(x.d, { weekday: 'short' }) : 'Today'}</b>${dmy(x.d, short)}</time><div>${x.off ? '<p class="mute">Rest day.</p>' : x.take.length ? `<ul class="rail">${x.take.map(j => lessonRow(L[j], { sub: trackOf(j).name })).join('')}</ul>` : '<p class="mute">Today\'s lessons are done.</p>'}</div></li>`).join('')}</ol>
+    <ol class="days">${days.map((x, i) => `<li${x.off ? ' class="off"' : ''}><time><b>${x.d.getDate()}</b>${i ? dmy(x.d, { weekday: 'short' }) + (x.d.getDate() === 1 ? ', ' + dmy(x.d, { month: 'short' }) : '') : 'Today'}</time><div>${x.off ? '<p class="mute">Rest day.</p>' : x.take.length ? `<ul class="rows">${x.take.map(j => lessonRow(L[j], { sub: trackOf(j).name })).join('')}</ul>` : '<p class="mute">Today\'s lessons are done.</p>'}</div></li>`).join('')}</ol>
     ${days.length < S.days.length ? `<button id="all">Show all ${S.days.length} days</button>` : ''}
-    ${fin.length ? `<section><details><summary>${fin.length} done so far</summary><ul class="rail">${fin.map(i => lessonRow(L[i], { sub: dmy(new Date(doneAt(L[i])), short) })).join('')}</ul></details></section>` : ''}`);
+    ${fin.length ? `<section><details><summary>${fin.length} done so far</summary><ul class="rows">${fin.map(i => lessonRow(L[i], { sub: dmy(new Date(doneAt(L[i])), short) })).join('')}</ul></details></section>` : ''}`);
     if ($('#all')) $('#all').onclick = () => { const y = scrollY; PAGES.plan(true); end(); scrollTo({ top: y }); };
     app.querySelectorAll('[type=radio]').forEach(i => i.onchange = () => { put('settings', { ...set(), [i.name]: +i.value }); const y = scrollY; PAGES.plan(all); end(); scrollTo({ top: y }); $(`[name=${i.name}]:checked`).focus(); });
   },
   practice() {
-    const n = due().length, card = (h, ic, t, p, b, on) => `<a class="big-row ${on ? 'on' : ''}" href="#${h}"><span class="tile">${icon(ic)}</span><span><strong>${t}</strong><small>${p}</small></span><span class="pill">${b}</span></a>`;
-    page(`<header><h1>Practice</h1><p>Keep what you learned.</p></header>
-    ${card('review', 'review', 'Review', n ? 'Questions you are about to forget' : 'Nothing due. Finished questions come back after 1, 3, 7, 14 and 30 days', n ? n + ' due' : '0 due', n)}
-    ${card('query', 'sql', 'Free query', 'Ask the practice database anything. You can\'t break it', 'Open')}
-    ${card('tools', 'laptop', 'On your own laptop', 'Get the real software, free, and the practice files', 'See how')}`);
+    const n = due().length, t = typesOn()[0];
+    page(`<header><h1>Practise what you have read</h1></header>
+    <div class="prac"><section class="slip again"><h2>${n ? `${n} question${n > 1 ? 's' : ''} to look at again` : 'Nothing to review today'}</h2><p>${n ? 'You answered these a while ago. See if they are still there.' : 'Questions you have answered come back here after 1, 3, 7, 14 and 30 days, just before you would forget them.'}</p>${n ? '<a class="main" href="#review">Start the review</a>' : ''}</section>
+    <section class="try"><a class="app" href="#query" aria-label="Open the database and write your own query"><span class="bar2"><span class="run">Run</span><span class="db-name">${tn(t)}</span></span><pre>${hl("SELECT city, COUNT(*) AS users\nFROM users\nGROUP BY city;")}</pre></a><h2>Ask your own question</h2><p>The shop database is yours to try things on. You can't break it.</p><a class="u" href="#query">Open the database</a></section></div>
+    <p class="keepit">Want to use the real software? <a class="u" href="#tools">Here is how to get it for free</a>, with the same practice data.</p>`);
   },
   tools() {
     const out = (u, t) => `<a class="ext" href="${u}" target="_blank" rel="noopener">${t}</a>`, file = (f, t) => `<a class="ext" href="files/${f}" download>${t}</a>`, steps = a => `<ol class="how">${a.map(x => `<li>${x}</li>`).join('')}</ol>`;
@@ -465,21 +463,21 @@ const PAGES = {
     PIC.wire(app);
   },
   review() {
-    const list = due().slice(0, 10), u = focus(); let i = 0, right = 0;
+    const list = due().slice(0, 10), u = focus('Review'); let i = 0, right = 0;
     const step = () => {
-      u.set(list.length ? i / list.length : 1); const e = list[i];
+      u.set(list.length ? i / list.length : 1); u.clk.textContent = i < list.length ? `${i + 1} of ${list.length}` : ''; const e = list[i];
       if (!e) { u.stage.innerHTML = `<div class="fin"><h1>${list.length ? `${right} of ${list.length} remembered` : 'Nothing to review yet'}</h1><p class="lead">${list.length ? 'The ones you missed come back tomorrow.' : 'Finish a lesson first. Its questions return here so that you keep them.'}</p></div>`; foot(u.foot, [['Done', () => location.hash = 'home']]); return enter(u.stage); }
       exercise(e, u.stage, u.foot, { review: true, tag: `From <a href="#lesson-${e.l.id}">${esc(e.l.t)}</a>${inType(e)}`, next: ok => { if (ok) right++; i++; step(); }, skip: () => { i++; step(); } }); enter(u.stage);
     }; step();
   },
   query() {
-    const u = focus(), T = u.stage; u.set(0); $('.prog').style.visibility = 'hidden'; let type = TYPES.includes(draft('fqt')) ? draft('fqt') : typesOn()[0], busy = false;
-    T.innerHTML = `<h1>Free query</h1><p class="lead">Try: which city spends the most?</p><fieldset class="kinds"><legend>Type of SQL</legend><div class="seg">${TYPES.map(t => `<label><input type="radio" name="kind" value="${t}" ${t === type ? 'checked' : ''}><span>${tn(t)}</span></label>`).join('')}</div></fieldset>${schemaHTML()}<textarea id="fq" class="code" rows="7" autocapitalize="off" spellcheck="false" aria-label="SQL query"></textarea><div class="out" role="status"></div>`;
-    const t = $('#fq'), out = $('.out', T); t.value = draft('fq') || 'SELECT *\nFROM orders\nLIMIT 10;'; t.oninput = () => draft('fq', t.value);
+    const u = focus('Free query'), T = u.stage; $('.prog').hidden = true; let type = TYPES.includes(draft('fqt')) ? draft('fqt') : typesOn()[0], busy = false;
+    T.innerHTML = `<div class="qq"><h2 class="q">Ask the shop database anything</h2><p>You can't break it. Try this one: which city spends the most?</p></div><div class="work"><fieldset class="kinds"><legend>Type of SQL</legend><div class="seg">${TYPES.map(t => `<label><input type="radio" name="kind" value="${t}" ${t === type ? 'checked' : ''}><span>${tn(t)}</span></label>`).join('')}</div></fieldset>${schemaHTML()}${editor('fq', 'SQL query', type)}</div>`; T.classList.add('duo');
+    const t = $('#fq'), out = $('.out', T); t.value = draft('fq') || 'SELECT *\nFROM orders\nLIMIT 10;'; const paint = colour(t); t.addEventListener('input', () => { draft('fq', t.value); paint(); });
     T.onclick = ev => { const b = ev.target.closest('[data-i]'); if (b) insertAt(t, b.dataset.i); };
     const run = async () => { if (busy) return; busy = true; out.innerHTML = opening(type); try { const r = await Engines.run(type, 7, t.value.replace(/[‘’]/g, "'")); if (!t.isConnected) return; out.innerHTML = resTable(r); foot(u.foot, [['Run', run]]); out.scrollIntoView({ block: 'nearest' }); } catch (e) { if (!t.isConnected) return; out.innerHTML = ''; const [head, text] = sqlError(e, type); foot(u.foot, [['Run', run]], { tone: 'no', head, body: `<p>${fmt(text)}</p>` }); } finally { busy = false; } };
-    T.querySelectorAll('[name=kind]').forEach(i => i.onchange = () => { type = i.value; draft('fqt', type); out.innerHTML = ''; foot(u.foot, [['Run', run]]); });
-    foot(u.foot, [['Run', run]]); t.onkeydown = k => { if (k.key === 'Enter' && (k.ctrlKey || k.metaKey)) { k.preventDefault(); run(); } };
+    T.querySelectorAll('[name=kind]').forEach(i => i.onchange = () => { type = i.value; draft('fqt', type); $('.db-name', T).textContent = tn(type); out.innerHTML = ''; foot(u.foot, [['Run', run]]); });
+    $('.run', T).onclick = run; foot(u.foot, [['Run', run]]); t.onkeydown = k => { if (k.key === 'Enter' && (k.ctrlKey || k.metaKey)) { k.preventDefault(); run(); } };
   },
   /* the choice of types. "then" is the lesson to go on to, when the question comes up on the way there */
   types(then) {
@@ -487,37 +485,37 @@ const PAGES = {
     const all = t => SQLL.filter(l => l.type ? l.type === t : TRACKS.some(k => k.all.includes(l.id))).flatMap(l => l.type ? l.do : l.base.map((_, j) => version(l, j, t)));
     const say = t => { if (first) return t === 'sqlite' ? '<b>Not sure? Start here.</b>' : ''; const q = all(t), n = q.filter(e => sc(e.id)).length; return n === q.length ? 'Every question done.' : !n ? '' : on.includes(t) ? `${n} of ${q.length} questions done.` : `You have already done ${n} of its ${q.length} questions, because they are written the same way.`; };
     page(`${first ? '' : `<a class="up" href="#track-sql">${icon('back')}SQL basics</a>`}<header><h1>Which SQL do you want to learn?</h1><p>SQL comes in a few types, made by different people. Most of it is written the same way in all of them. ${first ? 'You can add another one later.' : 'Your progress is kept for each type, also if you take one off.'}</p></header>
-    <form class="pick"><fieldset><legend class="sr">Types of SQL</legend>${TYPES.map(t => `<label><input type="checkbox" name="type" value="${t}" ${on.includes(t) ? 'checked' : ''}><span><strong>${tn(t)}</strong><small>${ABOUT[t]}</small><small>${say(t)}</small></span></label>`).join('')}</fieldset>
+    <form class="choose"><fieldset><legend class="sr">Types of SQL</legend>${TYPES.map(t => `<label><input type="checkbox" name="type" value="${t}" ${on.includes(t) ? 'checked' : ''}><span><strong>${tn(t)}</strong><small>${ABOUT[t]}</small><small>${say(t)}</small></span></label>`).join('')}</fieldset>
     <p class="mute" id="how"></p><button class="go"></button></form>
     <section><h2>Two more you may meet at work</h2><p class="mute">BigQuery is Google's, and SQL Server is Microsoft's. They can't run inside a browser, so there is no practice for them here. What you learn still helps, because these are the parts that change:</p>
-    <div class="scroll"><table class="res kinds-t"><thead><tr><th></th><th>First 5 rows</th><th>Month of a date</th><th>Days between</th><th>Join text</th></tr></thead><tbody>${[['SQLite', 'LIMIT 5', 'substr(d, 1, 7)', 'julianday(b) - julianday(a)', 'x || y'], ['PostgreSQL', 'LIMIT 5', "to_char(d, 'YYYY-MM')", 'b - a', 'x || y'], ['MySQL', 'LIMIT 5', "DATE_FORMAT(d, '%Y-%m')", 'DATEDIFF(b, a)', 'CONCAT(x, y)'], ['BigQuery', 'LIMIT 5', "FORMAT_DATE('%Y-%m', d)", 'DATE_DIFF(b, a, DAY)', 'x || y'], ['SQL Server', 'SELECT TOP 5', "FORMAT(d, 'yyyy-MM')", 'DATEDIFF(day, a, b)', 'x + y']].map(([n, ...c]) => `<tr><th scope="row">${n}</th>${c.map(x => `<td><code>${esc(x)}</code></td>`).join('')}</tr>`).join('')}</tbody></table></div></section>
+    <div class="scroll"><table class="res"><thead><tr><th></th><th>First 5 rows</th><th>Month of a date</th><th>Days between</th><th>Join text</th></tr></thead><tbody>${[['SQLite', 'LIMIT 5', 'substr(d, 1, 7)', 'julianday(b) - julianday(a)', 'x || y'], ['PostgreSQL', 'LIMIT 5', "to_char(d, 'YYYY-MM')", 'b - a', 'x || y'], ['MySQL', 'LIMIT 5', "DATE_FORMAT(d, '%Y-%m')", 'DATEDIFF(b, a)', 'CONCAT(x, y)'], ['BigQuery', 'LIMIT 5', "FORMAT_DATE('%Y-%m', d)", 'DATE_DIFF(b, a, DAY)', 'x || y'], ['SQL Server', 'SELECT TOP 5', "FORMAT(d, 'yyyy-MM')", 'DATEDIFF(day, a, b)', 'x + y']].map(([n, ...c]) => `<tr><th scope="row">${n}</th>${c.map(x => `<td><code>${esc(x)}</code></td>`).join('')}</tr>`).join('')}</tbody></table></div></section>
     <p class="mute small">The databases on this site are real ones: sql.js, <a href="https://github.com/electric-sql/pglite" target="_blank" rel="noopener">PGlite</a> (<a href="engines/postgres/LICENSE" target="_blank">Apache 2.0</a>) and <a href="https://github.com/benmerckx/mysql-wasm" target="_blank" rel="noopener">mysql-wasm</a> (<a href="engines/mysql/licenses/mysql-server.txt" target="_blank">GPL 2.0</a>).</p>`);
-    const f = $('.pick'), picked = () => [...f.querySelectorAll(':checked')].map(x => x.value);
+    const f = $('.choose'), picked = () => [...f.querySelectorAll(':checked')].map(x => x.value);
     const draw = () => { const p = picked(), size = p.filter(t => Engines.TYPES[t].size).map(t => `${tn(t)} is ${Engines.TYPES[t].size}`); $('.go', f).textContent = !p.length ? 'Choose at least one' : first ? 'Start with ' + list(p.map(tn)) : 'Save'; $('.go', f).disabled = !p.length; $('#how').textContent = [p.length > 1 && 'Where a query is written differently, you see the versions together and practise each one.', size.length && `The first time you run a query, the database has to download: ${list(size)}.`].filter(Boolean).join(' '); };
     f.onchange = draw; draw();
     f.onsubmit = ev => { ev.preventDefault(); const p = picked(); if (!p.length) return; saveTypes(p); if (then) render(); else location.hash = 'track-sql'; };
   },
   progress() {
-    const r = percent(), all = Object.values(E), right = k => all.filter(e => e.k === k && sc(e.id)).length;
-    const B = [['check', 'First lesson', ORDER.some(i => lessonDone(L[i]))], ['flame', '7 days in a row', streak() >= 7], ['sql', '25 queries right', right('sql') >= 25], ['sheets', '25 formulas right', right('sheet') >= 25], ...TRACKS.map(t => [LOOK[t.id][0], 'All of ' + t.name, t.ids.every(i => lessonDone(L[i]))])];
-    const days = [...Array(14)].map((_, i) => { const d = new Date(Date.now() - (13 - i) * DAY); return [d, docs['d.' + iso(d)]?.x || 0]; }), top = Math.max(GOAL, ...days.map(d => d[1]));
-    page(`<header class="you">${ring(r, 148)}<div><h1>${doneIn(ORDER)} of ${ORDER.length} lessons</h1><p>${right('sql')} queries and ${right('sheet')} formulas written and checked.</p></div></header>
-    <section><h2>Last 14 days</h2><div class="chart" role="img" aria-label="Points on each of the last 14 days. Today: ${days[13][1]}.">${days.map(([d, x], i) => `<span class="${i === 13 ? 'today' : ''}" title="${dmy(d)}: ${x} points"><i style="height:${Math.max(3, x / top * 100)}%" class="${x ? 'on' : ''}"></i>${i % 2 ? d.getDate() : ''}</span>`).join('')}</div><p class="mute">${totalXP()} points in total. Level ${level()}, ${200 - totalXP() % 200} to the next.</p></section>
-    <section><h2>Skills</h2><div class="skills">${TRACKS.map(t => { const p = t.ids.reduce((n, i) => n + lessonScore(L[i]), 0) / t.ids.length * 100; return `<div><span>${esc(t.name)}</span>${meter(p)}<b>${Math.round(p)}%</b></div>`; }).join('')}</div></section>
-    <section><h2>Badges</h2><ul class="badges">${B.map(b => `<li class="${b[2] ? 'on' : ''}"><span>${b[0] === 'flame' ? flame : icon(b[0])}</span>${esc(b[1])}${b[2] ? '<span class="sr">, earned</span>' : ''}</li>`).join('')}</ul></section>
-    <section><a class="line sign" href="#account">${icon('cloud')}<span><strong>${me ? 'Synced across your devices' : 'Sync across your devices'}</strong><small>${me ? 'Logged in as ' + esc(me.name) : 'Optional. Log in and your progress follows you'}</small></span>${icon('go')}</a></section>`);
+    const all = Object.values(E), right = k => all.filter(e => e.k === k && sc(e.id)).length, n = doneIn(ORDER), nx = next(), st = streak(), q = right('sql'), f = right('sheet'), some = (x, w) => `${x} ${w}${x === 1 ? '' : 's'}`;
+    const marks = [['Finish your first lesson', n > 0], ['Practise 7 days in a row', st >= 7], ['Get 25 queries right', q >= 25], ['Get 25 formulas right', f >= 25], ...TRACKS.map(t => ['Read all of ' + t.name, t.ids.every(i => lessonDone(L[i]))])];
+    const days = [...Array(14)].map((_, i) => { const d = new Date(Date.now() - (13 - i) * DAY); return [d, docs['d.' + iso(d)]?.x || 0]; }), tilt = [-4, 3, -2, 4, -3];
+    page(`<header><h1>${n ? `${n} of ${ORDER.length} lessons read` : 'Nothing read yet'}</h1><p>${n || totalXP() ? `You have written ${list([[q, 'quer'], [f, 'formula']].filter(x => x[0]).map(([x, w]) => w === 'quer' ? `${x} right quer${x === 1 ? 'y' : 'ies'}` : some(x, 'right formula'))) || 'no queries or formulas yet'}. ${some(totalXP(), 'point')} so far, which is level ${level()}.` : 'What you read, the days you practise and the queries you get right will be kept here.'}</p>${n || !nx ? '' : `<a class="main" href="#lesson-${nx.id}">${totalXP() ? 'Carry on with' : 'Start with'} ${esc(nx.t)}</a>`}</header>
+    <div class="desk"><section class="slip"><h2>The last 14 days</h2><p>${st ? `<b>${some(st, 'day')} in a row</b>, and ${some(today().x || 0, 'point')} today.` : 'Each day you practise gets a stamp.'}</p><ul class="dates fort" aria-label="The last 14 days">${days.map(([d, x], i) => `<li>${x ? `<span style="--a:${tilt[i % 5]}deg">${d.getDate()}</span><span class="sr">, ${some(x, 'point')}</span>` : `<small>${d.getDate()}</small>`}</li>`).join('')}</ul></section>
+    <section class="toc"><h2>Your books</h2><ul>${TRACKS.map(t => { const k = doneIn(t.ids), p = t.ids.reduce((a, i) => a + lessonScore(L[i]), 0) / t.ids.length; return `<li><a href="#track-${t.id}"><strong>${esc(t.name)}</strong><span>${k} of ${t.ids.length}</span><i class="edge" style="--cloth:var(--${CLOTH[t.id][0]});--p:${p.toFixed(3)}" aria-hidden="true"></i></a></li>`; }).join('')}</ul></section></div>
+    <section><h2>Things to tick off</h2><ul class="marks">${marks.map(m => `<li class="${m[1] ? 'on' : ''}"><i>${m[1] ? icon('tick') : ''}</i>${esc(m[0])}${m[1] ? '<span class="sr">, done</span>' : ''}</li>`).join('')}</ul></section>
+    <p class="keepit">${me ? `Kept on every device where you log in as ${esc(me.name)}. <a class="u" href="#account">Your account</a>` : 'Kept in this browser. <a class="u" href="#account">Log in</a> if you also want it on another phone or laptop.'}</p>`);
   },
   account(fresh = true) {
-    const up = `<a class="up" href="#home">${icon('back')}Today</a>`;
+    const up = `<a class="up" href="#home">${icon('back')}The shelf</a>`;
     if (me) {
-      page(`${up}<header><h1>Synced across your devices</h1><p>Logged in as <b>${esc(me.name)}</b>. Log in with the same name on another phone or computer to see your progress there.</p></header><div class="acct"><button id="out">Log out</button><button class="plain" id="del">Delete my account</button><p class="note2" role="status"></p></div>`);
+      page(`${up}<header><h1>Your place is kept</h1><p>Logged in as <b>${esc(me.name)}</b>. Log in with the same name on another phone or computer to see your progress there.</p></header><div class="acct card"><button id="out">Log out</button><button class="plain" id="del">Delete my account</button><p class="note2" role="status"></p></div>`);
       const p = $('.note2'); let sure = false;
       $('#out').onclick = async e => { e.target.disabled = true; p.textContent = 'Syncing first…'; if (await logout()) location.hash = 'home'; else { e.target.disabled = false; p.textContent = 'Could not reach your account, so you are still logged in and nothing is lost. Try again later.'; } };
       $('#del').onclick = async e => { if (!sure) { sure = true; e.target.textContent = 'Yes, delete it'; p.textContent = 'This removes your account and the progress stored in it. The copy in this browser stays.'; return; } e.target.disabled = true; try { await removeAccount(); PAGES.account(); end(); } catch { e.target.disabled = false; p.textContent = 'That did not work. Try again in a minute.'; } };
       return;
     }
-    page(`${up}<header><h1>Sync across your devices</h1><p>You don't need an account. Your progress is already saved in this browser. Log in only if you want it to follow you to other phones and computers.</p></header>
-    <form class="acct"><div class="seg" role="group" aria-label="Choose">${[['1', 'New here'], ['0', 'Log in']].map(([v, n]) => `<label><input type="radio" name="mode" value="${v}" ${(v === '1') === fresh ? 'checked' : ''}><span>${n}</span></label>`).join('')}</div>
+    page(`${up}<header><h1>Keep your place on every device</h1><p>You don't need an account. Your progress is already saved in this browser. Log in only if you want it to follow you to other phones and computers.</p></header>
+    <form class="acct card"><div class="seg" role="group" aria-label="Choose">${[['1', 'New here'], ['0', 'Log in']].map(([v, n]) => `<label><input type="radio" name="mode" value="${v}" ${(v === '1') === fresh ? 'checked' : ''}><span>${n}</span></label>`).join('')}</div>
     <label class="field">Username<input name="username" autocomplete="username" autocapitalize="off" spellcheck="false" maxlength="20" required></label><label class="field">Password<input name="password" type="password" autocomplete="${fresh ? 'new-password' : 'current-password'}" maxlength="72" required></label>
     <button class="go">${fresh ? 'Create account' : 'Log in'}</button><p class="note2" role="status"></p><p class="mute">${fresh ? 'Use a password you don\'t use elsewhere, at least 8 characters, and save it. We don\'t ask for an email, so a lost password can\'t be reset. We keep only your progress and what login needs.' : 'Lost your password? Make a new account in a browser that has your progress, and it moves over.'}</p></form>`);
     const f = $('form'), p = $('.note2'), name = f.elements.username, pw = f.elements.password;

@@ -4,7 +4,7 @@ A free website for learning SQL, Google Sheets and Excel by doing. It's for peop
 
 **Try it: [data-reps.pages.dev](https://data-reps.pages.dev)**
 
-![The home page, with the first lesson, "What SQL is", ready to start](docs/home.png)
+![The home page: four books on a shelf, with the first lesson ready to open](docs/home.png)
 
 ## What you do on it
 
