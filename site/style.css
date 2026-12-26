@@ -195,3 +195,4 @@ figcaption{font-size:14px;color:var(--mute);line-height:1.4}figcaption .plain{fo
 .goal{display:grid;gap:8px;margin-bottom:18px;min-width:0}.goal h3{font:400 18px var(--display)}.goal .st{font-size:15px}.duo:has(.goal){grid-template-rows:auto auto auto 1fr}.duo:has(.goal)>.work{grid-row:1/5}
 .facts{display:grid;gap:8px;padding-left:20px;list-style:disc}.facts li::marker{color:var(--mute)}.facts-box{max-width:68ch;display:grid;gap:12px}.plainnote{max-width:68ch}.plainnote .u,.facts-box .u{color:var(--link)}
 .prac+.toc{max-width:760px}
+@media(max-width:560px){.goal .res td,.goal .res th{padding-left:7px;padding-right:7px}.goal .res{font-size:13.5px}}
