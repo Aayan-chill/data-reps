@@ -161,6 +161,7 @@ const PATHS = {
   x: '<path d="M6 6l12 12M18 6L6 18"/>', back: '<path d="M14.500 5.500L8 12l6.500 6.500"/>', go: '<path d="M9.500 5.500L16 12l-6.500 6.500"/>', check: '<path d="M5 12.500l4.500 4.500L19 7.500"/>',
   sql: '<ellipse cx="12" cy="6" rx="7.500" ry="3"/><path d="M4.500 6v12c0 1.700 3.300 3 7.500 3s7.500-1.300 7.500-3V6M4.500 12c0 1.700 3.300 3 7.500 3s7.500-1.300 7.500-3"/>', sheets: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M4 9.500h16M4 15h16M10 4v16"/>',
   cloud: '<path d="M7 18.500a4.500 4.500 0 0 1-.6-8.960 6 6 0 0 1 11.500 1.500A3.800 3.800 0 0 1 17.500 18.500z"/>', chart: '<path d="M4 20h16M7.500 16v-5M12 16V6M16.500 16v-8"/>', funnel: '<path d="M4 5h16l-6 7.500V19l-4-2v-4.500z"/>',
+  laptop: '<rect x="5" y="5" width="14" height="10" rx="2"/><path d="M2.500 19h19"/>',
   review: '<path d="M5 12a7 7 0 0 1 12.300-4.600L20 10M20 4.500V10h-5.500M19 12a7 7 0 0 1-12.300 4.600L4 14M4 19.500V14h5.500"/>'
 };
 const icon = (n, c = '') => `<svg class="i ${c}" viewBox="0 0 24 24" aria-hidden="true">${PATHS[n]}</svg>`;
@@ -227,7 +228,9 @@ function exercise(e, stage, host, o = {}) {
       let mine = ''; const P = [...work.querySelectorAll('[data-h]')].filter(x => x.dataset.h), mark = c => P.forEach(x => { x.classList.remove('picked', 'right'); if (x.dataset.h === mine) x.classList.add(c); });
       const pick = x => { if (over || !x?.dataset.h) return; mine = x.dataset.h; mark('picked'); idle(); };
       P.forEach((x, i) => { if (P.findIndex(y => y.dataset.h === x.dataset.h) === i) { x.tabIndex = 0; x.setAttribute('role', 'button'); x.setAttribute('aria-label', partName(e, x.dataset.h)); } });
-      work.onclick = ev => pick(ev.target.closest('[data-h]')); work.onkeydown = ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); pick(ev.target.closest('[data-h]')); } };
+      /* parts of a screenshot can be thin on a phone, so a tap up to 16 px outside a part still counts */
+      const gap = (x, ev) => { const r = x.getBoundingClientRect(); return Math.hypot(Math.max(r.left - ev.clientX, 0, ev.clientX - r.right), Math.max(r.top - ev.clientY, 0, ev.clientY - r.bottom)); };
+      work.onclick = ev => { const at = ev.target.closest('[data-h]'), near = !at && ev.target.closest('.frame') && P.map(x => [gap(x, ev), x]).sort((a, b) => a[0] - b[0])[0]; pick(at || (near && near[0] <= 16 ? near[1] : null)); }; work.onkeydown = ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); pick(ev.target.closest('[data-h]')); } };
       main = [['Check', () => { if (over) return; if (!mine) return ask('Tap a part of the picture first'); if (mine === e.a) { mark('right'); win(); } else lose('Not yet', `You tapped ${/^(the|cell|col|row|a) ?/.test(partName(e, mine)) ? partName(e, mine) : '**' + partName(e, mine) + '**'}. Try another one.`); }]]; help();
     },
     num() {
@@ -390,7 +393,16 @@ const PAGES = {
     const n = due().length, card = (h, ic, t, p, b, on) => `<a class="big-row ${on ? 'on' : ''}" href="#${h}"><span class="tile">${icon(ic)}</span><span><strong>${t}</strong><small>${p}</small></span><span class="pill">${b}</span></a>`;
     page(`<header><h1>Practice</h1><p>Keep what you learned.</p></header>
     ${card('review', 'review', 'Review', n ? 'Questions you are about to forget' : 'Nothing due. Finished questions come back after 1, 3, 7, 14 and 30 days', n ? n + ' due' : '0 due', n)}
-    ${card('query', 'sql', 'Free query', 'Ask the practice database anything. You can\'t break it', 'Open')}`);
+    ${card('query', 'sql', 'Free query', 'Ask the practice database anything. You can\'t break it', 'Open')}
+    ${card('tools', 'laptop', 'On your own laptop', 'Get the real software, free, and the practice files', 'See how')}`);
+  },
+  tools() {
+    const out = (u, t) => `<a class="ext" href="${u}" target="_blank" rel="noopener">${t}</a>`, file = (f, t) => `<a class="ext" href="files/${f}" download>${t}</a>`, steps = a => `<ol class="how">${a.map(x => `<li>${x}</li>`).join('')}</ol>`;
+    page(`<a class="up" href="#practice">${icon('back')}Practice</a><header><h1>Practise on your own laptop</h1><p>You don't have to. The whole course works on this site. But the real software is what you will use at work, and you can use all three for free.</p></header>
+    <section class="tool"><h2>SQL: DB Browser for SQLite</h2><p>A free app for Windows, Mac and Linux. It opens the same practice database you use here.</p>${PIC.html('shot:query:-')}${steps([`Go to ${out('https://sqlitebrowser.org/dl/', 'sqlitebrowser.org/dl')} and download it. On most Windows laptops, take the standard installer for 64-bit Windows. On a Mac, take the .dmg file.`, `Download the ${file('data-reps-practice.db', 'practice database')}.`, 'Open the app, click <b>Open Database</b>, and choose the file you downloaded.', 'Click the <b>Execute SQL</b> tab, type <code>SELECT * FROM users;</code> and click the blue arrow.'])}<p class="mute">On a Mac or Windows the window looks slightly different from the picture. A few date functions, such as date_trunc, work here but not in the app.</p></section>
+    <section class="tool"><h2>Google Sheets</h2><p>Runs in your browser. Free with a Google account, and nothing to install.</p>${PIC.html('shot:sheets:-')}${steps([`Open ${out('https://sheets.new', 'sheets.new')} on your computer. You get an empty sheet.`, `To practise with data from the lessons, download the ${file('data-reps-practice.xlsx', 'practice sheet')}.`, 'In your empty sheet, open <b>File</b>, then <b>Import</b>, then <b>Upload</b>, and choose that file.'])}</section>
+    <section class="tool"><h2>Excel</h2><p>The program for your laptop is part of Microsoft 365, which costs money. Excel for the web is free with a Microsoft account, and enough for this course.</p>${PIC.html('shot:excel:-')}${steps([`Go to ${out('https://www.microsoft.com/en-us/microsoft-365/excel', 'Microsoft\'s Excel page')} and choose the free version. If your college or company gives you Microsoft 365, use that.`, 'Choose <b>Blank workbook</b>.', `Or download the ${file('data-reps-practice.xlsx', 'practice sheet')} and open it in Excel.`])}</section>`);
+    PIC.wire(app);
   },
   review() {
     const list = due().slice(0, 10), u = focus(); let i = 0, right = 0;
@@ -447,10 +459,10 @@ const end = () => app.append(el(`<footer class="end"><p class="sync" role="statu
 const NAV = [['home', 'Today'], ['plan', 'Plan'], ['practice', 'Practice'], ['progress', 'Progress']];
 function render(stay) {
   path();
-  const r = route(), m = /^(lesson|track)-(.+)$/.exec(r), y = scrollY, tab = m ? 'home' : r;
+  const r = route(), m = /^(lesson|track)-(.+)$/.exec(r), y = scrollY, tab = m ? 'home' : r === 'tools' ? 'practice' : r;
   if (!isFocus(r)) { from = r; document.body.classList.remove('focus'); }
   $('#nav').innerHTML = NAV.map(([h, t]) => `<a href="#${h}" ${h === tab ? 'aria-current="page"' : ''}>${icon(h)}${t}</a>`).join('');
-  if (m) PAGES[m[1]](m[2]); else (/^(plan|practice|progress|review|query|account)$/.test(r) ? PAGES[r] : PAGES.home)();
+  if (m) PAGES[m[1]](m[2]); else (/^(plan|practice|progress|review|query|account|tools)$/.test(r) ? PAGES[r] : PAGES.home)();
   if (!isFocus(r)) end();
   scrollTo({ top: stay ? y : 0 });
 }
