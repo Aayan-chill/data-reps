@@ -236,25 +236,13 @@ const SampleDB = (() => {
   }
   const schema = { users: ['user_id INTEGER PRIMARY KEY', 'name TEXT', 'city TEXT', 'signup_date TEXT', 'source TEXT'], products: ['product_id INTEGER PRIMARY KEY', 'title TEXT', 'category TEXT', 'price INTEGER'], orders: ['order_id INTEGER PRIMARY KEY', 'user_id INTEGER', 'product_id INTEGER', 'order_date TEXT', 'amount INTEGER', 'status TEXT', 'rating INTEGER'], events: ['event_id INTEGER PRIMARY KEY', 'user_id INTEGER', 'event_name TEXT', 'event_date TEXT'], experiments: ['user_id INTEGER PRIMARY KEY', 'variant TEXT', 'exposed_date TEXT'] };
   const lit = v => v == null ? 'NULL' : typeof v === 'number' ? v : "'" + String(v).replace(/'/g, "''") + "'";
-  const scripts = {}, script = seed => scripts[seed] ||= (d => Object.keys(schema).map(t => `CREATE TABLE ${t}(${schema[t].join(',')});INSERT INTO ${t} VALUES ${d[t].map(x => '(' + x.map(lit).join(',') + ')').join(',')};`).join('\n'))(rows(seed));
-  /* a few PostgreSQL and MySQL habits, so that a right answer in those dialects still runs */
-  const parts = s => /^(\d{4})-(\d\d)-(\d\d)/.exec(s || '');
-  const extend = db => {
-    db.create_function('date_trunc', (u, s) => { const m = parts(s); if (!m) return null; if (/^year/i.test(u)) return m[1] + '-01-01'; if (/^month/i.test(u)) return `${m[1]}-${m[2]}-01`; if (/^week/i.test(u)) { const t = Date.parse(m[0]), g = (new Date(t).getUTCDay() + 6) % 7; return new Date(t - g * 864e5).toISOString().slice(0, 10); } return m[0]; });
-    db.create_function('to_char', (s, f) => { const m = parts(s); return m ? String(f).replace(/YYYY/gi, m[1]).replace(/MM/g, m[2]).replace(/DD/gi, m[3]) : null; });
-    db.create_function('datediff', (a, b) => parts(a) && parts(b) ? Math.round((Date.parse(parts(a)[0]) - Date.parse(parts(b)[0])) / 864e5) : null);
-  };
-  const bal = '\\([^()]*(?:\\([^()]*(?:\\([^()]*\\)[^()]*)*\\)[^()]*)*\\)', castRe = new RegExp(`((?:\\w+\\s*${bal}\\s*FILTER\\s*|\\w+)?${bal}|[\\w.]+)\\s*::\\s*(numeric|float|decimal|real|int|integer)\\b`, 'gi');
-  const adapt = q => { const text = []; return q.replace(/'(?:[^']|'')*'/g, x => `'${text.push(x) - 1}'`).replace(/\bILIKE\b/gi, 'LIKE').replace(/::\s*(date|text)\b/gi, '').replace(castRe, (_, x, t) => `CAST(${x} AS ${/^int/i.test(t) ? 'INTEGER' : 'REAL'})`).replace(/'(\d+)'/g, (_, i) => text[i]); };
-  const open = (SQL, seed) => { const db = new SQL.Database(); db.run(script(seed)); extend(db); return db; };
-  const run = (SQL, seed, q) => { const db = open(SQL, seed); try { const st = db.exec(adapt(q)); if (st.length) return st[st.length - 1]; let columns = []; try { const p = db.prepare(adapt(q)); columns = p.getColumnNames(); p.free(); } catch { } return { columns, values: [] }; } finally { db.close(); } };
-  const norm = v => v == null ? '∅' : typeof v === 'number' ? String(+v.toFixed(2)) : String(v);
+  /* dates are real dates in PostgreSQL and MySQL. SQLite has no date type and keeps them as text */
+  const kinds = { sqlite: x => x, postgres: x => /_date /.test(x) ? x.replace('TEXT', 'DATE') : x, mysql: x => /_date /.test(x) ? x.replace('TEXT', 'DATE') : x.replace(' TEXT', ' VARCHAR(80)') };
+  const scripts = {}, script = (seed, type) => scripts[type + seed] ||= (d => Object.keys(schema).map(t => `CREATE TABLE ${t}(${schema[t].map(kinds[type]).join(',')});INSERT INTO ${t} VALUES ${d[t].map(x => '(' + x.map(lit).join(',') + ')').join(',')};`).join('\n'))(rows(seed));
+  const norm = v => v == null ? '∅' : typeof v === 'number' ? String(+v.toFixed(2)) : typeof v === 'boolean' ? String(+v) : String(v).replace(/^(\d{4}-\d\d-\d\d) 00:00:00(\.0+)?(\+00)?$/, '$1');
   const perms = n => n === 1 ? [[0]] : perms(n - 1).flatMap(p => Array.from({ length: n }, (_, i) => [...p.slice(0, i), n - 1, ...p.slice(i)]));
-  function compare(SQL, mine, sol, ordered) {
-    let first;
-    for (const seed of [7, 99]) {
-      const a = run(SQL, seed, mine), b = run(SQL, seed, sol);
-      if (seed === 7) first = a;
+  /* what is wrong with result a, next to the right result b. Empty text means it is right */
+  function judge(a, b, sol, ordered) {
       const key = (v, p) => v.map(r => (p ? p.map(i => r[i]) : r).map(norm).join('|')), B = key(b.values), sb = [...B].sort().join('\n'), n = b.columns.length;
       let why = '', A = key(a.values);
       if (a.columns.length !== n) why = `Your result has ${a.columns.length} column${a.columns.length === 1 ? '' : 's'}. The question needs ${n}.`;
@@ -268,10 +256,8 @@ const SampleDB = (() => {
           why = near ? 'The numbers are right but not rounded as the question asks. Use ROUND(value, 1), or ROUND(value) for whole numbers.' : 'The shape is right, but some values are different. Check the filter and what you are counting.';
         } else if (ordered && A.join('\n') !== B.join('\n')) why = 'The rows are right, but the order is not.';
       }
-      if (why) return { ok: false, why: seed === 7 || /not rounded/.test(why) ? why : 'This matches here, but fails when the data changes. Avoid typing in values you read off the table, and check your conditions.', out: first };
-    }
-    return { ok: true, out: first };
+      return why;
   }
-  return { rows, schema, run, compare };
+  return { rows, schema, script, judge };
 })();
 if (typeof module !== 'undefined') module.exports = { Formula, SampleDB };
