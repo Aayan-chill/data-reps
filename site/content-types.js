@@ -81,3 +81,4 @@ SQLC.lessons.push(
       mc('SELECT name || city FROM users; gives a column of zeros in MySQL. Why?', ['In MySQL, || means OR and does not join text', 'The names are too long to fit in one column', 'The two columns are stored in different tables', 'The query needs DISTINCT to show the text'], 'No error, only a wrong result. Use CONCAT.'),
       mc('There are users in "Delhi". What does WHERE city = \'delhi\' find in MySQL?', ['The users from Delhi, because capitals don\'t matter here', 'Nothing, because the capitals are different', 'An error, because delhi is not a column', 'Every user, because the condition is skipped'], 'SQLite and PostgreSQL would find nothing. Write it with the right capitals and it works everywhere.')] }
 );
+TRACKS[0].all.splice(TRACKS[0].all.indexOf('sql-7'), 0, 'sql-pg', 'sql-my');

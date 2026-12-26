@@ -13,6 +13,35 @@ const iso = (d = new Date()) => d.getFullYear() + '-' + String(d.getMonth() + 1)
 const L = {}, E = {};
 COURSES.forEach(c => c.lessons.forEach((l, i) => { l.id = l.id || c.id + '-' + (i + 1); l.c = c; l.n = i + 1; L[l.id] = l; l.do.forEach((e, j) => { e.id = l.id + '.' + j; e.l = l; E[e.id] = e; }); l.min ||= 6 + Math.round(l.do.reduce((s, e) => s + ({ num: 1, mc: 1, order: 1, sheet: 3, pivot: 2, sql: 4, tap: 1 })[e.k], 0)); }));
 
+/* ---------- types of SQL ----------
+   A question that is written the same way everywhere is one question, whatever the type. Where the answer differs, each type has its own:
+   SQLite keeps the plain id (sql-7.0) and the others add their tag (sql-7.0@pg), so progress is kept for each type and old progress stays valid. */
+const TYPES = Object.keys(Engines.TYPES), TAG = { postgres: 'pg', mysql: 'my' }, tn = t => Engines.TYPES[t].name;
+const list = a => a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' and ' + a.at(-1);
+Object.values(L).forEach(l => { l.base = l.do; l.time = l.min; l.do.forEach((e, j) => e.j = j); });
+const SQLL = Object.values(L).filter(l => /^p?sql$/.test(l.c.id));
+SQLL.forEach(l => {
+  const V = VARY[l.id] || {}, months = V.months || {}; l.alt = {};
+  l.text = (part, i, t) => { const b = part === 'ex' ? l.ex.s[i] : l.learn[i]; return V[part]?.[i]?.[t] ?? (t !== 'sqlite' && months[part]?.includes(i) ? inMonth(b, t) : b); };
+  l.base.forEach((e, j) => Object.keys(TAG).forEach(t => {
+    const v = V.do?.[j]?.[t] || (months.do?.includes(j) && { sol: inMonth(e.sol, t) }); if (!v) return;
+    const x = { ...e, ...v, id: `${e.id}@${TAG[t]}`, type: t }; (l.alt[j] ||= {})[t] = x; E[x.id] = x;
+  }));
+});
+const version = (l, j, t) => l.alt[j]?.[t] || l.base[j];
+/* no choice saved means SQLite, which is what everyone learned before there was a choice */
+const typesOn = (bits = docs.types?.on & 7 || 1) => TYPES.filter((_, i) => bits >> i & 1);
+const only = l => l.type && !typesOn().includes(l.type);
+/* the questions of every SQL lesson, for the chosen types */
+const setTypes = T => SQLL.forEach(l => {
+  if (l.type) { l.do.forEach(e => e.types = [l.type]); return; }
+  l.do = l.base.flatMap((_, j) => { const seen = []; T.forEach(t => { const e = version(l, j, t); if (!seen.includes(e)) { e.types = []; seen.push(e); } e.types.push(t); }); return seen; });
+  l.min = l.time + 3 * (l.do.length - l.base.length);
+});
+const saveTypes = T => { put('types', { on: T.reduce((n, t) => n | 1 << TYPES.indexOf(t), 0) }); Object.keys(drafts).forEach(k => { if (/^ui\.p?sql-/.test(k)) delete drafts[k]; }); LS.set('il.drafts', drafts); };
+const isSQL = id => TRACKS.some(t => /sql$/.test(t.id) && t.all.includes(id));
+const sqlDone = () => Object.keys(docs).some(k => /^e\.p?sql-/.test(k) && docs[k].s);
+
 /* ---------- saved work: one small record per question, always kept in this browser ---------- */
 const LS = { get: (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { } } };
 const docs = LS.get('il.docs', {}), dirty = new Set(LS.get('il.dirty', []));
@@ -57,9 +86,10 @@ const N = v => Number.isFinite(+v) ? +v : 0;
 function clean(id, d) {
   if (!d || typeof d !== 'object') return null;
   const o = {}, nums = k => k.forEach(x => { if (d[x] !== undefined) o[x] = N(d[x]); }); nums(['t']);
-  if (/^e\./.test(id) && Object.hasOwn(E, id.slice(2))) { nums(['s', 'f', 'n', 'm', 'r', 'rt']); if (o.s) o.s = Math.min(1, Math.max(0, o.s)); return o; }
+  if (/^e\./.test(id) && (Object.hasOwn(E, id.slice(2)) || /^e\.[a-z]+-[\w-]{1,20}\.\d{1,2}(@[a-z]{2})?$/.test(id))) { nums(['s', 'f', 'n', 'm', 'r', 'rt']); if (o.s) o.s = Math.min(1, Math.max(0, o.s)); return o; }
   if (/^d\.\d{4}-\d\d-\d\d$/.test(id)) { nums(['x']); return o; }
   if (/^skip\.(sql|sheet)$/.test(id)) { nums(['x']); return o; }
+  if (id === 'types') { o.on = N(d.on) & 7; return o.on ? o : null; }
   if (id === 'settings') { if ([1, 2, 3, 4].includes(+d.pace)) o.pace = +d.pace; o.rest = N(d.rest) ? 1 : 0; return o; }
   return null;
 }
@@ -111,7 +141,7 @@ const lessonDone = l => l.do.every(e => sc(e.id) >= .5);
 const doneAt = l => Math.max(...l.do.map(e => ex(e.id)?.f || ex(e.id)?.t || 0));
 /* an introduction can be skipped. Its unfinished lessons then leave the course, and come back when asked */
 const skipped = t => !!docs['skip.' + t.id]?.x;
-const path = () => { TRACKS.forEach(t => t.ids = t.all.filter(i => !skipped(t) || !t.intro.includes(i) || lessonDone(L[i]))); ORDER.splice(0, ORDER.length, ...TRACKS.flatMap(t => t.ids)); };
+const path = () => { setTypes(typesOn()); TRACKS.forEach(t => t.ids = t.all.filter(i => !only(L[i]) && (!skipped(t) || !t.intro.includes(i) || lessonDone(L[i])))); ORDER.splice(0, ORDER.length, ...TRACKS.flatMap(t => t.ids)); };
 const skip = (t, x) => { put('skip.' + t.id, { x }); render(true); };
 /* percent of the whole course, by practice finished */
 const percent = plus => ORDER.reduce((n, i) => n + (plus?.has(i) ? 1 : lessonScore(L[i])), 0) / ORDER.length * 100;
@@ -122,7 +152,8 @@ const level = () => 1 + Math.floor(totalXP() / 200);
 function streak() { let n = 0, d = new Date(); d.setHours(12, 0, 0, 0); if (!today().x) d = new Date(+d - DAY); while (docs['d.' + iso(d)]?.x) { n++; d = new Date(+d - DAY); } return n; }
 const REV = ['tap', 'num', 'mc', 'sheet', 'sql', 'pivot'];
 const dueAt = d => (d.rt || d.t) + [d.m ? 1 : 3, 7, 14, 30][Math.min(3, d.r || 0)] * DAY;
-const due = () => Object.values(E).filter(e => REV.includes(e.k) && ex(e.id)?.s && dueAt(ex(e.id)) <= Date.now() + DAY / 3).sort((a, b) => dueAt(ex(a.id)) - dueAt(ex(b.id)));
+const live = e => e.l.do.includes(e) && !only(e.l);
+const due = () => Object.values(E).filter(e => REV.includes(e.k) && live(e) && ex(e.id)?.s && dueAt(ex(e.id)) <= Date.now() + DAY / 3).sort((a, b) => dueAt(ex(a.id)) - dueAt(ex(b.id)));
 function record(e, ok, o = {}) {
   const p = ex(e.id) || {}, d = { ...p, n: (p.n || 0) + 1 };
   if (ok) {
@@ -136,8 +167,9 @@ function record(e, ok, o = {}) {
 const draft = (id, v) => { if (v === undefined) return drafts[id]; if (v) drafts[id] = v; else delete drafts[id]; LS.set('il.drafts', drafts); };
 
 /* ---------- database, tables and pivots ---------- */
-let sqlLib = null;
-const loadSQL = () => sqlLib ||= new Promise((res, rej) => { const s = document.createElement('script'); s.src = 'sql-asm.js'; s.onload = () => initSqlJs().then(res, rej); s.onerror = () => { sqlLib = null; rej(new Error('The practice database did not load. Check your connection and try again.')); }; document.head.append(s); });
+const opening = t => `<p class="mute">${Engines.ready(t) ? 'Running your query.' : t === 'sqlite' ? 'Opening the practice database. The first time takes a few seconds.' : `Opening ${tn(t)}. The first time it downloads ${Engines.TYPES[t].size}, so it can take a while.`}</p>`;
+/* what to say after a question's number: which type of SQL it is checked in */
+const inType = e => e.k !== 'sql' || !e.types || (e.types.length === 1 && e.types[0] === 'sqlite' && typesOn().length === 1) ? '' : e.types.length > 1 ? `, the same in ${list(e.types.map(tn))}` : `, in ${tn(e.types[0])}`;
 const resTable = r => !r.columns.length ? '<p class="mute">No rows came back.</p>' : `<div class="scroll"><table class="res"><thead><tr>${r.columns.map(c => `<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>${r.values.slice(0, 12).map(v => `<tr>${v.map(x => `<td>${x == null ? '<i>NULL</i>' : esc(x)}</td>`).join('')}</tr>`).join('')}</tbody></table></div><p class="mute">${r.values.length} row${r.values.length === 1 ? '' : 's'}${r.values.length > 12 ? ', showing the first 12' : ''}</p>`;
 const schemaHTML = () => `<details><summary>Tables and columns</summary><p class="mute">Tap a name to add it to your query. Sample data, made up for practice.</p>${Object.entries(SampleDB.schema).map(([t, c]) => `<div class="keys"><button data-i="${t}"><b>${t}</b></button>${c.map(x => x.split(' ')[0]).map(x => `<button data-i="${x}">${x}</button>`).join('')}</div>`).join('')}</details>`;
 const insertAt = (inp, t) => { const a = inp.selectionStart ?? inp.value.length, b = inp.selectionEnd ?? a; inp.value = inp.value.slice(0, a) + t + inp.value.slice(b); inp.focus(); inp.setSelectionRange(a + t.length, a + t.length); inp.dispatchEvent(new Event('input')); };
@@ -286,16 +318,18 @@ function exercise(e, stage, host, o = {}) {
       work.innerHTML = `${e.timer ? '<p class="mute tick"></p>' : ''}${schemaHTML()}<textarea id="sql" class="code" rows="6" autocapitalize="off" autocomplete="off" spellcheck="false" aria-label="Your SQL query" placeholder="SELECT ..."></textarea><div class="keys">${['SELECT ', 'FROM ', 'WHERE ', 'GROUP BY ', 'ORDER BY ', 'JOIN ', 'COUNT(*)', "'"].map(c => `<button data-i="${esc(c)}">${esc(c.trim())}</button>`).join('')}</div><div class="out" role="status"></div>`;
       const inp = $('#sql', work), out = $('.out', work); inp.value = draft(e.id) || (!o.review && e.start) || ''; inp.oninput = () => { draft(e.id, inp.value); if (!over) idle(); };
       work.onclick = ev => { const b = ev.target.closest('[data-i]'); if (b) insertAt(inp, b.dataset.i); };
+      const type = e.types?.[0] || 'sqlite'; let busy = false;
       const go = async check => {
-        const q = inp.value.replace(/[‘’]/g, "'").trim(); if (!q) return ask('Write a query first');
-        out.innerHTML = '<p class="mute">Opening the practice database. The first time takes a few seconds.</p>';
+        if (busy) return; const q = inp.value.replace(/[‘’]/g, "'").trim(); if (!q) return ask('Write a query first');
+        out.innerHTML = opening(type); busy = true;
         try {
-          const lib = await loadSQL(); await new Promise(r => setTimeout(r, 0));
-          if (!check || over) { out.innerHTML = resTable(SampleDB.run(lib, 7, q)); if (!over) idle(); out.scrollIntoView({ block: 'nearest' }); return; }
-          const r = SampleDB.compare(lib, q, e.sol, e.ordered); out.innerHTML = resTable(r.out);
-          if (r.ok) { inp.blur(); draft(e.id, ''); win(shown ? '' : `<details><summary>Compare with another way to write it</summary><pre>${esc(pretty(e.sol))}</pre></details>`, q); } else lose('Not yet', r.why);
+          await new Promise(r => setTimeout(r, 0));
+          if (!check || over) { const r = await Engines.run(type, 7, q); if (!inp.isConnected) return; out.innerHTML = resTable(r); if (!over) idle(); out.scrollIntoView({ block: 'nearest' }); return; }
+          const r = await Engines.check(type, q, e.sol, e.ordered); if (!inp.isConnected || over) return; out.innerHTML = resTable(r.out);
+          if (r.ok) { inp.blur(); draft(e.id, ''); win(shown ? '' : `<details><summary>Compare with another way to write it</summary><pre>${esc(pretty(e.sol))}</pre></details>`, q); } else lose('Not yet', type === 'mysql' && /\|\|/.test(q.replace(/'[^']*'/g, '')) ? 'In MySQL, two lines mean OR, so they don\'t join text. Use [[CONCAT]].' : r.why);
           out.scrollIntoView({ block: 'nearest' });
-        } catch (err) { out.innerHTML = ''; const m = String(err.message || err), lib = /did not load/.test(m); if (check && !lib) lose('The database could not read this', sqlHelp(m)); else foot(host, main, { tone: 'no', head: lib ? 'The database did not open' : 'The database could not read this', body: `<p>${fmt(lib ? m : sqlHelp(m))}</p>` }); }
+        } catch (err) { if (!inp.isConnected) return; out.innerHTML = ''; const [head, text] = sqlError(err, type); if (check && !over && !err.load) lose(head, text); else foot(host, over ? [['Continue', () => o.next(true)]] : main, { tone: 'no', head, body: `<p>${fmt(text)}</p>` }); }
+        finally { busy = false; }
       };
       inp.onkeydown = k => { if (k.key === 'Enter' && (k.ctrlKey || k.metaKey)) { k.preventDefault(); go(true); } };
       if (e.timer) { const c = $('.tick', work), t0 = Date.now(), tick = () => { const s = Math.floor((Date.now() - t0) / 1000); c.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}, aim for under ${e.timer} minutes`; }; tick(); const iv = setInterval(() => { if (!c.isConnected || over) return clearInterval(iv); tick(); }, 1000); }
@@ -305,7 +339,16 @@ function exercise(e, stage, host, o = {}) {
   if (o.skip) link('Skip for now', o.skip);
   idle();
 }
-const sqlHelp = m => m + (/near "(\w+)"/.test(m) ? '. The mistake is usually just before that word: a missing comma, or parts in the wrong order.' : /no such column/.test(m) ? '. Check the spelling, or put text values in single quotes.' : /no such table/.test(m) ? '. The tables are users, products, orders, events and experiments.' : '');
+/* an error from the database, with a plain next step */
+const FOREIGN = [['postgres', /\b(to_char|date_trunc|split_part|ilike)\b/i], ['mysql', /\b(date_format|datediff|substring_index|weekday|curdate)\b/i], ['sqlite', /\b(julianday|strftime)\b/i]];
+function sqlHelp(m, type) {
+  m = m.replace(/\bs(7|99)\./g, '').replace(/^You have an error in your SQL syntax.*?near /s, 'There is a mistake near ').replace(/\.$/, '');
+  const f = FOREIGN.find(([t, re]) => t !== type && re.test(m) && /function|near/i.test(m)), word = f && f[1].exec(m)[0].toUpperCase();
+  if (f) return `${m}. ${word} belongs to ${tn(f[0])}, and this one runs in ${tn(type)}.`;
+  if (/function (substr|julianday|strftime)?.*\(date/i.test(m)) return `${m}. Dates are real dates here, not text. Use [[to_char]] to write one your way, and a minus sign to count days.`;
+  return m + (/syntax|mistake near/i.test(m) ? '. The mistake is usually just before that word: a missing comma, or parts in the wrong order.' : /no such column|column .* does not exist|unknown column/i.test(m) ? '. Check the spelling, or put text values in single quotes.' : /no such table|relation .* does not exist|table .* doesn't exist/i.test(m) ? '. The tables are users, products, orders, events and experiments.' : /group by/i.test(m) ? '. Every column you show must be in GROUP BY, or inside a function such as SUM or COUNT.' : '.');
+}
+const sqlError = (e, type) => { const m = String(e.message || e); return e.load ? [`${tn(type)} did not open`, m] : e.slow ? ['That took too long', m] : ['The database could not read this', sqlHelp(m, type)]; };
 
 /* ---------- the path ---------- */
 const next = () => L[ORDER.find(id => !lessonDone(L[id]))];
@@ -346,26 +389,43 @@ const PAGES = {
   },
   track(id) {
     const t = TRACKS.find(x => x.id === id); if (!t) return PAGES.home(); const n = doneIn(t.ids);
-    page(`<a class="up" href="#home">${icon('back')}Today</a><header><h1>${esc(t.name)}</h1><p>${esc(t.goal)}</p><div class="count">${meter(n / t.ids.length * 100)}<small>${n} of ${t.ids.length} done</small></div></header>${t.intro.length ? `<div class="group"><h2>New to this? Start here</h2>${t.intro.every(i => lessonDone(L[i])) ? '' : `<button class="plain" id="skip">${skipped(t) ? 'Bring it back' : 'Skip these'}</button>`}</div>${skipped(t) && !t.ids.some(i => t.intro.includes(i)) ? '<p class="mute">You skipped the introduction.</p>' : `<ol class="rail">${t.ids.filter(i => t.intro.includes(i)).map(i => lessonRow(L[i])).join('')}</ol>`}<div class="group"><h2>Lessons</h2></div>` : ''}<ol class="rail">${t.ids.filter(i => !t.intro.includes(i)).map(i => lessonRow(L[i])).join('')}</ol>`);
+    page(`<a class="up" href="#home">${icon('back')}Today</a><header><h1>${esc(t.name)}</h1><p>${esc(t.goal)}</p><div class="count">${meter(n / t.ids.length * 100)}<small>${n} of ${t.ids.length} done</small></div>${isSQL(t.all.at(-1)) && (docs.types || sqlDone()) ? `<p class="mute kind">You are learning ${list(typesOn().map(tn))}. <a class="ext" href="#types">Add or change a type</a></p>` : ''}</header>${t.intro.length ? `<div class="group"><h2>New to this? Start here</h2>${t.intro.every(i => lessonDone(L[i])) ? '' : `<button class="plain" id="skip">${skipped(t) ? 'Bring it back' : 'Skip these'}</button>`}</div>${skipped(t) && !t.ids.some(i => t.intro.includes(i)) ? '<p class="mute">You skipped the introduction.</p>' : `<ol class="rail">${t.ids.filter(i => t.intro.includes(i)).map(i => lessonRow(L[i])).join('')}</ol>`}<div class="group"><h2>Lessons</h2></div>` : ''}<ol class="rail">${t.ids.filter(i => !t.intro.includes(i)).map(i => lessonRow(L[i])).join('')}</ol>`);
     if ($('#skip')) $('#skip').onclick = () => skip(t, skipped(t) ? 0 : 1);
   },
   lesson(id) {
     const l = L[id]; if (!l) return PAGES.home();
+    if (isSQL(id) && !docs.types && !sqlDone()) return PAGES.types(id);
     /* a short text and the formula or query after it share a screen */
-    const steps = []; l.learn.forEach(b => { const p = steps[steps.length - 1]; if (p && /^(sql|f|pic):/.test(b) && p.b.length === 1) p.b.push(b); else steps.push({ k: 'learn', b: [b] }); });
-    if (l.ex) steps.push({ k: 'ex' }); const Q = steps.length; l.do.forEach((e, i) => steps.push({ k: 'do', e, i }));
+    const pairs = a => a.reduce((p, b, i) => { const q = p.at(-1); if (q && /^(sql|f|pic):/.test(b) && q.length === 1) q.push(i); else p.push([i]); return p; }, []);
+    /* someone who did this lesson in another type sees only what is different, and answers only that */
+    const T0 = typesOn(), missing = new Set(l.do.filter(e => !sc(e.id)).flatMap(e => e.types || [])), other = e => l.alt?.[e.j] && TYPES.some(t => version(l, e.j, t) !== e && sc(version(l, e.j, t).id));
+    const again = !l.type && missing.size && l.do.every(e => sc(e.id) || other(e)), had = again ? TYPES.filter(t => l.alt && Object.keys(l.alt).some(j => sc(version(l, j, t).id))) : [], show2 = l.alt ? TYPES.filter(t => T0.includes(t) || had.includes(t)) : [];
+    const differs = (part, i) => l.alt && show2.some(t => l.text(part, i, t) !== l.text(part, i, show2[0]));
+    const draw = (part, ids) => {
+      const plain = i => block(part === 'ex' ? l.ex.s[i] : l.learn[i]); if (!l.alt) return ids.map(plain).join('');
+      const k = ids.findIndex(i => differs(part, i)); if (k < 0) return ids.map(i => block(l.text(part, i, show2[0]))).join('');
+      const groups = []; show2.forEach(t => { const h = ids.slice(k).map(i => block(l.text(part, i, t))).join(''), g = groups.find(x => x.h === h); if (g) g.t.push(t); else groups.push({ h, t: [t] }); });
+      return ids.slice(0, k).map(i => block(l.text(part, i, show2[0]))).join('') + `<div class="vs">${groups.map(g => `<section><h3>${list(g.t.map(tn))}</h3>${g.h}</section>`).join('')}</div>`;
+    };
+    let steps = pairs(l.learn).map(b => ({ k: 'learn', part: 'learn', b })), ask = l.do;
+    if (again) {
+      steps = [...steps, ...(l.ex ? pairs(l.ex.s).map(b => ({ k: 'learn', part: 'ex', b })) : [])].filter(s => s.b.some(i => differs(s.part, i)));
+      if (!steps.length) steps.push({ k: 'learn', part: 'learn', b: [] });
+      ask = l.do.filter(e => l.alt[e.j] && e.types.some(t => missing.has(t)));
+    } else if (l.ex) steps.push({ k: 'ex' });
+    const Q = steps.length; ask.forEach((e, i) => steps.push({ k: 'do', e, i }));
     const u = focus(), before = percent(), was = lessonDone(l), N = steps.length;
     let at = Math.min(draft('ui.' + id) ?? 0, N); if (was) at = 0;
     const back = () => at > 0 && [icon('back'), () => show(at - 1), 'ico', 'Back'];
     const show = i => {
       at = i; draft('ui.' + id, i); u.set(i / N); const s = steps[i], T = u.stage;
       if (!s) return finish();
-      if (s.k === 'learn') { T.innerHTML = `${i ? '' : `<p class="tag">${esc(trackOf(id).name)}</p><h1>${esc(l.t)}</h1><p class="lead">${fmt(l.why)}</p>`}<div class="learn">${s.b.map(block).join('')}</div>`; PIC.wire(T); }
+      if (s.k === 'learn') { T.innerHTML = `${i ? '' : `<p class="tag">${esc(trackOf(id).name)}</p><h1>${esc(l.t)}</h1><p class="lead">${again ? `You know this lesson from ${list(had.filter(t => !missing.has(t)).map(tn)) || 'another type'}. ${s.b.length ? `Here is what is different in ${list([...missing].map(tn))}` : `Everything in it works in ${list([...missing].map(tn))} too, but ${ask.length > 1 ? ask.length + ' answers are' : 'one answer is'} written differently`}.` : fmt(l.why)}</p>`}<div class="learn">${draw(s.part, s.b)}</div>`; PIC.wire(T); }
       if (s.k === 'ex') {
         const g = l.ex.g || (/^(sheet|xl)$/.test(l.c.id) && l.do.find(e => e.g)?.g); T.innerHTML = `<p class="tag">Example</p><h2 class="q">${fmt(l.ex.q)}</h2>${g ? gridHTML(g) + SAMPLE : ''}<ol class="steps"></ol>`;
-        let k = 0; const more = () => { const x = l.ex.s[k++]; $('.steps', T).append(el(`<li>${x.startsWith('sql:') ? block(x) : `<p>${fmt(x)}</p>`}</li>`)); foot(u.foot, [back(), k < l.ex.s.length ? ['Next step', () => { more(); $('.steps', T).lastChild.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }] : ['Now you try', () => show(i + 1)]]); }; more(); enter(T); return;
+        let k = 0; const more = () => { $('.steps', T).append(el(`<li><div>${draw('ex', [k++])}</div></li>`)); foot(u.foot, [back(), k < l.ex.s.length ? ['Next step', () => { more(); $('.steps', T).lastChild.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }] : ['Now you try', () => show(i + 1)]]); }; more(); enter(T); return;
       }
-      if (s.k === 'do') exercise(s.e, T, u.foot, { tag: `Question ${s.i + 1} of ${l.do.length}`, next: () => { const n = steps.findIndex((x, j) => j > i && x.k === 'do' && (was || !sc(x.e.id))); show(n < 0 ? N : n); }, skip: () => show(i + 1) });
+      if (s.k === 'do') exercise(s.e, T, u.foot, { tag: `Question ${s.i + 1} of ${ask.length}${inType(s.e)}`, next: () => { const n = steps.findIndex((x, j) => j > i && x.k === 'do' && (was || !sc(x.e.id))); show(n < 0 ? N : n); }, skip: () => show(i + 1) });
       else foot(u.foot, [back(), !i && ['Skip to questions', () => show(Q), 'plain'], [i ? 'Continue' : 'Start', () => show(i + 1)]]);
       enter(T);
     };
@@ -398,8 +458,10 @@ const PAGES = {
   },
   tools() {
     const out = (u, t) => `<a class="ext" href="${u}" target="_blank" rel="noopener">${t}</a>`, file = (f, t) => `<a class="ext" href="files/${f}" download>${t}</a>`, steps = a => `<ol class="how">${a.map(x => `<li>${x}</li>`).join('')}</ol>`;
-    page(`<a class="up" href="#practice">${icon('back')}Practice</a><header><h1>Practise on your own laptop</h1><p>You don't have to. The whole course works on this site. But the real software is what you will use at work, and you can use all three for free.</p></header>
-    <section class="tool"><h2>SQL: DB Browser for SQLite</h2><p>A free app for Windows, Mac and Linux. It opens the same practice database you use here.</p>${PIC.html('shot:query:-')}${steps([`Go to ${out('https://sqlitebrowser.org/dl/', 'sqlitebrowser.org/dl')} and download it. On most Windows laptops, take the standard installer for 64-bit Windows. On a Mac, take the .dmg file.`, `Download the ${file('data-reps-practice.db', 'practice database')}.`, 'Open the app, click <b>Open Database</b>, and choose the file you downloaded.', 'Click the <b>Execute SQL</b> tab, type <code>SELECT * FROM users;</code> and click the blue arrow.'])}<p class="mute">On a Mac or Windows the window looks slightly different from the picture. A few date functions, such as date_trunc, work here but not in the app.</p></section>
+    page(`<a class="up" href="#practice">${icon('back')}Practice</a><header><h1>Practise on your own laptop</h1><p>You don't have to. The whole course works on this site. But the real software is what you will use at work, and you can use all of it for free.</p></header>
+    <section class="tool"><h2>SQL: DB Browser for SQLite</h2><p>A free app for Windows, Mac and Linux. It opens the same practice database you use here.</p>${PIC.html('shot:query:-')}${steps([`Go to ${out('https://sqlitebrowser.org/dl/', 'sqlitebrowser.org/dl')} and download it. On most Windows laptops, take the standard installer for 64-bit Windows. On a Mac, take the .dmg file.`, `Download the ${file('data-reps-practice.db', 'practice database')}.`, 'Open the app, click <b>Open Database</b>, and choose the file you downloaded.', 'Click the <b>Execute SQL</b> tab, type <code>SELECT * FROM users;</code> and click the blue arrow.'])}<p class="mute">On a Mac or Windows the window looks slightly different from the picture.</p></section>
+    <section class="tool"><h2>PostgreSQL: pgAdmin</h2><p>Only if you are learning PostgreSQL. The free installer brings the database and pgAdmin, the app you use it with.</p>${steps([`Go to ${out('https://www.postgresql.org/download/', 'postgresql.org/download')}, choose Windows or Mac, and run the installer. Write down the password it asks you to make.`, `Download the ${file('data-reps-postgresql.sql', 'practice file for PostgreSQL')}.`, 'Open pgAdmin and connect with your password. Right-click <b>Databases</b>, choose <b>Create</b>, then <b>Database</b>, and name it <code>practice</code>.', 'Click your new database and open the <b>Query Tool</b>. Open the file you downloaded there and run it once. It makes the five tables.', 'Clear the text, type <code>SELECT * FROM users;</code> and run it.'])}</section>
+    <section class="tool"><h2>MySQL: MySQL Workbench</h2><p>Only if you are learning MySQL. You need two free downloads: MySQL Community Server, which is the database, and MySQL Workbench, the app you use it with.</p>${steps([`Go to ${out('https://dev.mysql.com/downloads/', 'dev.mysql.com/downloads')} and install both. You don't need an Oracle account: choose the link that starts the download without one. Write down the password it asks you to make.`, `Download the ${file('data-reps-mysql.sql', 'practice file for MySQL')}.`, 'Open Workbench, click your connection, and type the password.', 'In the <b>File</b> menu, choose <b>Open SQL Script</b>, open the file you downloaded and run it once. It makes a database called <code>practice</code>.', 'Open a new query tab, type <code>SELECT * FROM practice.users;</code> and run it.'])}</section>
     <section class="tool"><h2>Google Sheets</h2><p>Runs in your browser. Free with a Google account, and nothing to install.</p>${PIC.html('shot:sheets:-')}${steps([`Open ${out('https://sheets.new', 'sheets.new')} on your computer. You get an empty sheet.`, `To practise with data from the lessons, download the ${file('data-reps-practice.xlsx', 'practice sheet')}.`, 'In your empty sheet, open <b>File</b>, then <b>Import</b>, then <b>Upload</b>, and choose that file.'])}</section>
     <section class="tool"><h2>Excel</h2><p>The program for your laptop is part of Microsoft 365, which costs money. Excel for the web is free with a Microsoft account, and enough for this course.</p>${PIC.html('shot:excel:-')}${steps([`Go to ${out('https://www.microsoft.com/en-us/microsoft-365/excel', 'Microsoft\'s Excel page')} and choose the free version. If your college or company gives you Microsoft 365, use that.`, 'Choose <b>Blank workbook</b>.', `Or download the ${file('data-reps-practice.xlsx', 'practice sheet')} and open it in Excel.`])}</section>`);
     PIC.wire(app);
@@ -409,16 +471,33 @@ const PAGES = {
     const step = () => {
       u.set(list.length ? i / list.length : 1); const e = list[i];
       if (!e) { u.stage.innerHTML = `<div class="fin"><h1>${list.length ? `${right} of ${list.length} remembered` : 'Nothing to review yet'}</h1><p class="lead">${list.length ? 'The ones you missed come back tomorrow.' : 'Finish a lesson first. Its questions return here so that you keep them.'}</p></div>`; foot(u.foot, [['Done', () => location.hash = 'home']]); return enter(u.stage); }
-      exercise(e, u.stage, u.foot, { review: true, tag: `From <a href="#lesson-${e.l.id}">${esc(e.l.t)}</a>`, next: ok => { if (ok) right++; i++; step(); }, skip: () => { i++; step(); } }); enter(u.stage);
+      exercise(e, u.stage, u.foot, { review: true, tag: `From <a href="#lesson-${e.l.id}">${esc(e.l.t)}</a>${inType(e)}`, next: ok => { if (ok) right++; i++; step(); }, skip: () => { i++; step(); } }); enter(u.stage);
     }; step();
   },
   query() {
-    const u = focus(), T = u.stage; u.set(0); $('.prog').style.visibility = 'hidden';
-    T.innerHTML = `<h1>Free query</h1><p class="lead">Try: which city spends the most?</p>${schemaHTML()}<textarea id="fq" class="code" rows="7" autocapitalize="off" spellcheck="false" aria-label="SQL query"></textarea><div class="out" role="status"></div>`;
+    const u = focus(), T = u.stage; u.set(0); $('.prog').style.visibility = 'hidden'; let type = TYPES.includes(draft('fqt')) ? draft('fqt') : typesOn()[0], busy = false;
+    T.innerHTML = `<h1>Free query</h1><p class="lead">Try: which city spends the most?</p><fieldset class="kinds"><legend>Type of SQL</legend><div class="seg">${TYPES.map(t => `<label><input type="radio" name="kind" value="${t}" ${t === type ? 'checked' : ''}><span>${tn(t)}</span></label>`).join('')}</div></fieldset>${schemaHTML()}<textarea id="fq" class="code" rows="7" autocapitalize="off" spellcheck="false" aria-label="SQL query"></textarea><div class="out" role="status"></div>`;
     const t = $('#fq'), out = $('.out', T); t.value = draft('fq') || 'SELECT *\nFROM orders\nLIMIT 10;'; t.oninput = () => draft('fq', t.value);
     T.onclick = ev => { const b = ev.target.closest('[data-i]'); if (b) insertAt(t, b.dataset.i); };
-    const run = async () => { out.innerHTML = '<p class="mute">Opening the practice database. The first time takes a few seconds.</p>'; try { const l = await loadSQL(), r = SampleDB.run(l, 7, t.value.replace(/[‘’]/g, "'")); out.innerHTML = resTable(r); foot(u.foot, [['Run', run]]); out.scrollIntoView({ block: 'nearest' }); } catch (e) { out.innerHTML = ''; const m = String(e.message || e); foot(u.foot, [['Run', run]], { tone: 'no', head: 'The database could not read this', body: `<p>${fmt(sqlHelp(m))}</p>` }); } };
+    const run = async () => { if (busy) return; busy = true; out.innerHTML = opening(type); try { const r = await Engines.run(type, 7, t.value.replace(/[‘’]/g, "'")); if (!t.isConnected) return; out.innerHTML = resTable(r); foot(u.foot, [['Run', run]]); out.scrollIntoView({ block: 'nearest' }); } catch (e) { if (!t.isConnected) return; out.innerHTML = ''; const [head, text] = sqlError(e, type); foot(u.foot, [['Run', run]], { tone: 'no', head, body: `<p>${fmt(text)}</p>` }); } finally { busy = false; } };
+    T.querySelectorAll('[name=kind]').forEach(i => i.onchange = () => { type = i.value; draft('fqt', type); out.innerHTML = ''; foot(u.foot, [['Run', run]]); });
     foot(u.foot, [['Run', run]]); t.onkeydown = k => { if (k.key === 'Enter' && (k.ctrlKey || k.metaKey)) { k.preventDefault(); run(); } };
+  },
+  /* the choice of types. "then" is the lesson to go on to, when the question comes up on the way there */
+  types(then) {
+    const on = typesOn(), first = !docs.types && !sqlDone(), ABOUT = { sqlite: 'The simplest one to start with. It runs inside phones and apps, and there is nothing to set up.', postgres: 'Used by many startups. A little stricter than the others, which helps you notice mistakes.', mysql: 'Behind many websites, including the ones made with WordPress.' };
+    const all = t => SQLL.filter(l => l.type ? l.type === t : TRACKS.some(k => k.all.includes(l.id))).flatMap(l => l.type ? l.do : l.base.map((_, j) => version(l, j, t)));
+    const say = t => { if (first) return t === 'sqlite' ? '<b>Not sure? Start here.</b>' : ''; const q = all(t), n = q.filter(e => sc(e.id)).length; return n === q.length ? 'Every question done.' : !n ? '' : on.includes(t) ? `${n} of ${q.length} questions done.` : `You have already done ${n} of its ${q.length} questions, because they are written the same way.`; };
+    page(`${first ? '' : `<a class="up" href="#track-sql">${icon('back')}SQL basics</a>`}<header><h1>Which SQL do you want to learn?</h1><p>SQL comes in a few types, made by different people. Most of it is written the same way in all of them. ${first ? 'You can add another one later.' : 'Your progress is kept for each type, also if you take one off.'}</p></header>
+    <form class="pick"><fieldset><legend class="sr">Types of SQL</legend>${TYPES.map(t => `<label><input type="checkbox" name="type" value="${t}" ${on.includes(t) ? 'checked' : ''}><span><strong>${tn(t)}</strong><small>${ABOUT[t]}</small><small>${say(t)}</small></span></label>`).join('')}</fieldset>
+    <p class="mute" id="how"></p><button class="go"></button></form>
+    <section><h2>Two more you may meet at work</h2><p class="mute">BigQuery is Google's, and SQL Server is Microsoft's. They can't run inside a browser, so there is no practice for them here. What you learn still helps, because these are the parts that change:</p>
+    <div class="scroll"><table class="res kinds-t"><thead><tr><th></th><th>First 5 rows</th><th>Month of a date</th><th>Days between</th><th>Join text</th></tr></thead><tbody>${[['SQLite', 'LIMIT 5', 'substr(d, 1, 7)', 'julianday(b) - julianday(a)', 'x || y'], ['PostgreSQL', 'LIMIT 5', "to_char(d, 'YYYY-MM')", 'b - a', 'x || y'], ['MySQL', 'LIMIT 5', "DATE_FORMAT(d, '%Y-%m')", 'DATEDIFF(b, a)', 'CONCAT(x, y)'], ['BigQuery', 'LIMIT 5', "FORMAT_DATE('%Y-%m', d)", 'DATE_DIFF(b, a, DAY)', 'x || y'], ['SQL Server', 'SELECT TOP 5', "FORMAT(d, 'yyyy-MM')", 'DATEDIFF(day, a, b)', 'x + y']].map(([n, ...c]) => `<tr><th scope="row">${n}</th>${c.map(x => `<td><code>${esc(x)}</code></td>`).join('')}</tr>`).join('')}</tbody></table></div></section>
+    <p class="mute small">The databases on this site are real ones: sql.js, <a href="https://github.com/electric-sql/pglite" target="_blank" rel="noopener">PGlite</a> (<a href="engines/postgres/LICENSE" target="_blank">Apache 2.0</a>) and <a href="https://github.com/benmerckx/mysql-wasm" target="_blank" rel="noopener">mysql-wasm</a> (<a href="engines/mysql/licenses/mysql-server.txt" target="_blank">GPL 2.0</a>).</p>`);
+    const f = $('.pick'), picked = () => [...f.querySelectorAll(':checked')].map(x => x.value);
+    const draw = () => { const p = picked(), size = p.filter(t => Engines.TYPES[t].size).map(t => `${tn(t)} is ${Engines.TYPES[t].size}`); $('.go', f).textContent = !p.length ? 'Choose at least one' : first ? 'Start with ' + list(p.map(tn)) : 'Save'; $('.go', f).disabled = !p.length; $('#how').textContent = [p.length > 1 && 'Where a query is written differently, you see the versions together and practise each one.', size.length && `The first time you run a query, the database has to download: ${list(size)}.`].filter(Boolean).join(' '); };
+    f.onchange = draw; draw();
+    f.onsubmit = ev => { ev.preventDefault(); const p = picked(); if (!p.length) return; saveTypes(p); if (then) render(); else location.hash = 'track-sql'; };
   },
   progress() {
     const r = percent(), all = Object.values(E), right = k => all.filter(e => e.k === k && sc(e.id)).length;
@@ -462,7 +541,7 @@ function render(stay) {
   const r = route(), m = /^(lesson|track)-(.+)$/.exec(r), y = scrollY, tab = m ? 'home' : r === 'tools' ? 'practice' : r;
   if (!isFocus(r)) { from = r; document.body.classList.remove('focus'); }
   $('#nav').innerHTML = NAV.map(([h, t]) => `<a href="#${h}" ${h === tab ? 'aria-current="page"' : ''}>${icon(h)}${t}</a>`).join('');
-  if (m) PAGES[m[1]](m[2]); else (/^(plan|practice|progress|review|query|account|tools)$/.test(r) ? PAGES[r] : PAGES.home)();
+  if (m) PAGES[m[1]](m[2]); else (/^(plan|practice|progress|review|query|account|tools|types)$/.test(r) ? PAGES[r] : PAGES.home)();
   if (!isFocus(r)) end();
   scrollTo({ top: stay ? y : 0 });
 }

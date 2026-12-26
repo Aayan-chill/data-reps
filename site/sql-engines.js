@@ -7,8 +7,8 @@ const Engines = (() => {
     mysql: { name: 'MySQL', size: 'about 9 MB' }
   };
   const SEEDS = [7, 99], LIMIT = 12000, slow = 'That query ran for too long, so it was stopped. Check that every JOIN has the right ON condition.';
-  const lost = t => new Error(`${TYPES[t].name} did not load. Check your connection and try again.`);
-  const timed = (p, ms, stop, m) => { let t; return Promise.race([p, new Promise((_, no) => { t = setTimeout(() => { stop(); no(new Error(m)); }, ms); })]).finally(() => clearTimeout(t)); };
+  const lost = t => Object.assign(new Error(t === 'mysql' && !(window.crossOriginIsolated && Promise.withResolvers) ? 'This browser is too old for MySQL. Update it, or use Chrome, Edge or Firefox on a computer.' : 'It did not load. Check your connection and try again.'), { load: 1 });
+  const timed = (p, ms, stop, m) => { let t; return Promise.race([p, new Promise((_, no) => { t = setTimeout(() => { stop(); no(Object.assign(new Error(m), { slow: 1 })); }, ms); })]).finally(() => clearTimeout(t)); };
   /* text, once quoted parts and comments are out of the way */
   const bare = q => q.replace(/'(?:[^']|'')*'|"[^"]*"|`[^`]*`|--[^\n]*|#[^\n]*|\/\*[\s\S]*?\*\//g, ' ');
   /* these can outlive a rollback, so the database is opened again afterwards */
