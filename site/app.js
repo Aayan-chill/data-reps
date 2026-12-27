@@ -65,6 +65,33 @@ function put(id, v) { docs[id] = JSON.parse(JSON.stringify({ ...v, t: Date.now()
 /* ---------- optional login: the same records, kept in Supabase so that they follow you to other devices.
    The key below is the public one. Row-level security lets each person read and change only their own row. ---------- */
 const API = 'https://vdlitohqbrwiwltleach.supabase.co', KEY = 'sb_publishable_Kn940czUrzDbNQEKZQfgSw_W2x8Uz48';
+/* ---------- visitor numbers: totals only. What is sent has no id, no name and no answers in it, see privacy.html.
+   "il.seen" remembers in this browser what was already counted, so that a person counts once. ---------- */
+const Count = (() => {
+  const seen = LS.get('il.seen', null) || {}, off = () => location.hostname !== 'data-reps.pages.dev' || navigator.webdriver || navigator.globalPrivacyControl || navigator.doNotTrack === '1' || LS.get('il.nocount', false);
+  let list = [], t = 0, busy = Date.now(), min = 0;
+  const save = () => LS.set('il.seen', seen);
+  const send = () => { clearTimeout(t); t = 0; if (min) { list.push(['minutes', '', min]); min = 0; } if (!list.length) return; const items = list.splice(0, 60); if (off()) return; fetch(API + '/rest/v1/rpc/track', { method: 'POST', keepalive: true, headers: { apikey: KEY, 'Content-Type': 'application/json' }, body: JSON.stringify({ items }) }).catch(() => { }); };
+  const add = (ev, val = '', n = 1) => { const x = list.find(x => x[0] === ev && x[1] === val); if (x) x[2] += n; else list.push([ev, val, n]); if (list.length > 40) return send(); t ||= setTimeout(send, 10000); };
+  /* something that counts once for each person */
+  const once = (ev, val = '') => { const k = ev + ':' + val; if ((seen.once ||= {})[k]) return false; seen.once[k] = 1; save(); add(ev, val); return true; };
+  const where = () => {
+    const q = new URLSearchParams(location.search), tag = (q.get('from') || q.get('utm_source') || '').toLowerCase().replace(/[^a-z0-9._-]/g, '').replace(/^[._-]+/, '').slice(0, 40);
+    if (q.has('from') || q.has('utm_source')) history.replaceState(null, '', location.pathname + location.hash);
+    if (tag) return tag; if (!document.referrer) return 'direct';
+    try { const h = new URL(document.referrer).hostname.replace(/^(www|m|old|out|l|lm)\./, ''); return h === location.hostname ? 'direct' : /reddit/.test(h) ? 'reddit' : /linkedin|lnkd/.test(h) ? 'linkedin' : /(^|\.)google\./.test(h) ? 'google' : /github/.test(h) ? 'github' : /^t\.co$|twitter/.test(h) ? 'x' : /whatsapp/.test(h) ? 'whatsapp' : h.toLowerCase().slice(0, 40); } catch { return 'direct'; }
+  };
+  function start() {
+    const from = where(), day = iso(), first = !seen.once?.['visitor:'];
+    if (first) { seen.from = from; once('visitor'); add('source', from); add('device', /iPad|Tablet|Android(?!.*Mobile)/i.test(navigator.userAgent) ? 'tablet' : /Mobi|iPhone|Android/i.test(navigator.userAgent) ? 'phone' : 'computer'); }
+    if (seen.day !== day) { if (!first) once('return'); seen.day = day; save(); add('active'); }
+    ['pointerdown', 'keydown', 'scroll'].forEach(e => addEventListener(e, () => busy = Date.now(), { passive: true, capture: true }));
+    setInterval(() => { if (!document.hidden && Date.now() - busy < 90000) min++; if (min >= 5) send(); }, 60000);
+    document.addEventListener('visibilitychange', () => document.hidden && send()); addEventListener('pagehide', send);
+    addEventListener('error', () => add('trouble', 'script')); addEventListener('trouble', e => add('trouble', e.detail));
+  }
+  return { start, add, once, get from() { return seen.from || 'direct'; } };
+})();
 let me = LS.get('il.me', null), running = null, timer = 0, lastSync = 0;
 const HERE = 'Saved in this browser', LATER = 'Saved in this browser. Will sync when the connection is back';
 async function call(path, { method = 'POST', body, token, prefer } = {}) {
@@ -74,11 +101,11 @@ async function call(path, { method = 'POST', body, token, prefer } = {}) {
   return j;
 }
 const keepMe = v => { me = v; if (v) LS.set('il.me', v); else localStorage.removeItem('il.me'); };
-const session = (j, name) => ({ token: j.access_token, refresh: j.refresh_token, exp: Date.now() + j.expires_in * 1000, id: j.user.id, name });
+const session = (j, name, via) => ({ token: j.access_token, refresh: j.refresh_token, exp: Date.now() + j.expires_in * 1000, id: j.user.id, name, ...(via && { via }) });
 async function token() {
   const now = LS.get('il.me', null); if (now?.id === me?.id) me = now;                      // another tab may have renewed it
   if (me && me.exp < Date.now() + 60000) {
-    try { keepMe(session(await call('/auth/v1/token?grant_type=refresh_token', { body: { refresh_token: me.refresh } }), me.name)); }
+    try { keepMe(session(await call('/auth/v1/token?grant_type=refresh_token', { body: { refresh_token: me.refresh } }), me.name, me.via)); }
     catch (e) { if (e.status === 400 || e.status === 401 || e.status === 403) { keepMe(null); sync('Logged out. Log in again to sync'); } throw e; }
   }
   if (!me) throw new Error('session');
@@ -115,16 +142,46 @@ function syncNow() { return running ||= (async () => {
 })().finally(() => { running = null; if (dirty.size && me && Date.now() - lastSync < 5000) flush(); }); }
 function flush() { if (!me) { dirty.clear(); LS.set('il.dirty', []); return; } clearTimeout(timer); timer = setTimeout(syncNow, 1200); }
 const wipe = () => { Object.keys(docs).forEach(k => delete docs[k]); dirty.clear(); keep(); drafts = {}; LS.set('il.drafts', drafts); };
+/* carry: take the progress in this browser along, also when it came from another account */
+async function welcome(j, name, via, carry) {
+  const owner = LS.get('il.owner', null);
+  if (owner && owner !== j.user.id && !carry) wipe();                                        // this browser held someone else's progress
+  LS.set('il.owner', j.user.id); keepMe(session(j, name, via)); Count.add('login', via || 'name'); await syncNow();
+}
 async function login(name, password, fresh) {
   name = name.trim().toLowerCase();
-  if (fresh) await call('/functions/v1/account', { body: { action: 'signup', username: name, password } });
-  const j = await call('/auth/v1/token?grant_type=password', { body: { email: name + '@data-reps.invalid', password } }), owner = LS.get('il.owner', null);
-  if (owner && owner !== j.user.id) wipe();                                                  // this browser held someone else's progress
-  LS.set('il.owner', j.user.id); keepMe(session(j, name)); await syncNow();
+  if (fresh) { await call('/functions/v1/account', { body: { action: 'signup', username: name, password } }); Count.add('login', 'new-name'); }
+  await welcome(await call('/auth/v1/token?grant_type=password', { body: { email: name + '@data-reps.invalid', password } }), name);
 }
-async function logout() {
+/* Google: the page goes to Google and comes back with a code. The code is worth nothing without the secret that this browser made and kept (PKCE),
+   and this site never sees the Google password. */
+const b64 = a => btoa(String.fromCharCode(...a)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+async function toGoogle(carry) {
+  const secret = b64(crypto.getRandomValues(new Uint8Array(48))), hash = b64(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(secret))));
+  LS.set('il.pkce', { secret, carry: !!carry, t: Date.now() });
+  location.href = API + '/auth/v1/authorize?' + new URLSearchParams({ provider: 'google', redirect_to: location.origin + '/', code_challenge: hash, code_challenge_method: 's256' });
+}
+/* apps such as LinkedIn and Instagram open links in a small browser of their own, where Google refuses to log in */
+const inApp = () => /; wv\)|LinkedInApp|Instagram|FBAN|FBAV|Snapchat|Twitter/i.test(navigator.userAgent);
+let oops = '';
+async function fromGoogle() {
+  const q = new URLSearchParams(location.search), h = new URLSearchParams(location.hash.slice(1)), code = q.get('code'), bad = q.get('error') || h.get('error'), p = LS.get('il.pkce', null);
+  if (!code && !bad) return;
+  localStorage.removeItem('il.pkce'); history.replaceState(null, '', location.pathname + '#account');
+  if (!p) return;                                                                            // this browser didn't ask for it
+  if (bad || Date.now() - p.t > 6e5) { oops = bad === 'access_denied' ? 'You closed the Google page, so you are not logged in.' : 'The Google login did not finish. Try again.'; if (bad !== 'access_denied') Count.add('trouble', 'google'); return; }
+  try {
+    const j = await call('/auth/v1/token?grant_type=pkce', { body: { auth_code: code, code_verifier: p.secret } }), u = j.user, m = u.user_metadata || {};
+    if (Date.now() - new Date(u.created_at) < 3e5) Count.add('login', 'new-google');
+    await welcome(j, String(m.full_name || m.name || 'your Google account').trim().split(/\s+/).slice(0, 2).join(' ').slice(0, 40), 'google', p.carry); history.replaceState(null, '', '#home');
+  } catch { oops = 'The Google login did not finish. Try again.'; Count.add('trouble', 'google'); }
+}
+/* the Google button shows as soon as it is switched on in Supabase */
+const googleOn = () => call('/auth/v1/settings', { method: 'GET' }).then(x => { LS.set('il.google', !!x.external.google); return !!x.external.google; }).catch(() => LS.get('il.google', false));
+async function logout(all) {
   if (running) await running; if (!await syncNow()) return false;
-  call('/auth/v1/logout?scope=local', { token: me.token }).catch(() => { }); keepMe(null); localStorage.removeItem('il.owner'); wipe(); sync(HERE); return true;
+  const bye = call('/auth/v1/logout?scope=' + (all ? 'global' : 'local'), { token: me.token }); if (all) try { await bye; } catch { return false; } else bye.catch(() => { });
+  keepMe(null); localStorage.removeItem('il.owner'); wipe(); sync(HERE); return true;
 }
 async function removeAccount() { await call('/functions/v1/account', { token: await token(), body: { action: 'delete' } }); keepMe(null); localStorage.removeItem('il.owner'); sync(HERE); }
 function connect() {
@@ -156,6 +213,8 @@ const dueAt = d => (d.rt || d.t) + [d.m ? 1 : 3, 7, 14, 30][Math.min(3, d.r || 0
 const live = e => e.l.do.includes(e) && !only(e.l);
 const due = () => Object.values(E).filter(e => REV.includes(e.k) && live(e) && ex(e.id)?.s && dueAt(ex(e.id)) <= Date.now() + DAY / 3).sort((a, b) => dueAt(ex(a.id)) - dueAt(ex(b.id)));
 function record(e, ok, o = {}) {
+  Count.add(ok ? 'right' : 'wrong', e.k); if (!ok) Count.add('miss', e.id); else if (e.data) Count.add('real', e.id.slice(5).replace(/@.*/, ''));
+  if (e.k === 'sql' && ok) (e.types || ['sqlite']).forEach(t => Count.once('type', t));
   const p = ex(e.id) || {}, d = { ...p, n: (p.n || 0) + 1 };
   if (ok) {
     const s = o.s ?? (o.shown ? .5 : 1); d.s = Math.max(p.s || 0, s);
@@ -164,6 +223,15 @@ function record(e, ok, o = {}) {
     put('e.' + e.id, d);
     xp(p.s ? (o.review ? 5 : d.s > p.s ? 4 : 1) : o.shown ? 4 : p.m ? 7 : 10);
   } else { d.m = (p.m || 0) + 1; if (o.review) { d.r = 0; d.rt = Date.now(); } if (o.s) { d.s = Math.max(p.s || 0, o.s); if (!p.s) { d.f = Date.now(); } } put('e.' + e.id, d); if (o.s && !p.s) xp(4); }
+  marks();
+}
+/* how far someone got, each step counted once */
+function marks() {
+  const done = Object.values(L).filter(lessonDone).length, days = Object.keys(docs).filter(k => /^d\./.test(k) && docs[k].x).length, M = x => Count.once('milestone', x);
+  if (Object.keys(docs).some(k => k.startsWith('e.')) && M('answered')) Count.add('learner-from', Count.from);
+  if (Object.keys(docs).some(k => /^e\.(p?sql-|real-)/.test(k) && docs[k].s)) M('query'); if (Object.keys(docs).some(k => k.startsWith('e.real-') && docs[k].s)) M('real');
+  [[1, 'lesson'], [5, 'lessons5'], [10, 'lessons10']].forEach(([n, x]) => done >= n && M(x)); [2, 3, 7, 14, 30].forEach(n => days >= n && M('days' + n));
+  TRACKS.forEach(t => t.ids.length && t.ids.every(i => lessonDone(L[i])) && M('book-' + t.id));
 }
 const draft = (id, v) => { if (v === undefined) return drafts[id]; if (v) drafts[id] = v; else delete drafts[id]; LS.set('il.drafts', drafts); };
 
@@ -411,7 +479,7 @@ const PAGES = {
       ask = l.do.filter(e => l.alt[e.j] && e.types.some(t => missing.has(t)));
     } else if (l.ex) steps.push({ k: 'ex' });
     const Q = steps.length; ask.forEach((e, i) => steps.push({ k: 'do', e, i }));
-    const book = trackOf(id), u = focus(book.name, book), was = lessonDone(l), N = steps.length;
+    const book = trackOf(id), u = focus(book.name, book), was = lessonDone(l), N = steps.length; Count.once('start', id);
     let at = Math.min(draft('ui.' + id) ?? 0, N); if (was) at = 0;
     const back = () => at > 0 && [icon('back'), () => show(at - 1), 'ico', 'Back'];
     const show = i => {
@@ -429,7 +497,7 @@ const PAGES = {
     const finish = () => {
       const left = steps.findIndex(s => s.k === 'do' && !sc(s.e.id)), nl = next(), T = u.stage; draft('ui.' + id, 0); u.set(1);
       if (left >= 0) { const n = l.do.filter(e => !sc(e.id)).length; T.innerHTML = `<div class="fin"><h1>${n} question${n > 1 ? 's' : ''} left</h1><p class="lead">Finish ${n > 1 ? 'them' : 'it'} to complete this lesson.</p></div>`; foot(u.foot, [['Later', () => location.hash = from, ''], ['Finish now', () => show(left)]]); return enter(T); }
-      const half = l.do.filter(e => sc(e.id) < 1).length;
+      const half = l.do.filter(e => sc(e.id) < 1).length; Count.once('finish', id);
       T.innerHTML = `<div class="fin"><p class="stamp${was ? '' : ' new'}"><span>${was ? 'Read again' : 'Read'}</span>${dmy(new Date(), { day: 'numeric', month: 'short', year: 'numeric' })}</p><h1>${esc(l.t)}</h1><p class="lead">${was ? 'Practising again is how it sticks.' : 'Good work. The next lesson builds on this one.'}</p><p class="mute">${doneIn(book.ids)} of ${book.ids.length} lessons read in ${esc(book.name)}. ${today().x || 0} points today.${half ? ` ${half} question${half > 1 ? 's' : ''} at half marks will come back in review.` : ''}</p></div>`;
       foot(u.foot, [['Done', () => location.hash = 'home', ''], nl ? ['Next lesson', () => location.hash = 'lesson-' + nl.id] : ['See your progress', () => location.hash = 'progress']]); enter(T);
     };
@@ -535,19 +603,25 @@ const PAGES = {
     <p class="keepit">${me ? `Kept on every device where you log in as ${esc(me.name)}. <a class="u" href="#account">Your account</a>` : 'Kept in this browser. <a class="u" href="#account">Log in</a> if you also want it on another phone or laptop.'}</p>`);
   },
   account(fresh = true) {
-    const up = `<a class="up" href="#home">${icon('back')}The shelf</a>`;
+    const up = `<a class="up" href="#home">${icon('back')}The shelf</a>`, G = '<svg viewBox="0 0 18 18" width="18" height="18" aria-hidden="true"><path fill="#4285F4" d="M17.64 9.2c0-.64-.06-1.25-.16-1.84H9v3.48h4.84a4.14 4.14 0 0 1-1.8 2.72v2.26h2.92c1.7-1.57 2.68-3.88 2.68-6.62z"/><path fill="#34A853" d="M9 18c2.43 0 4.47-.8 5.96-2.18l-2.92-2.26c-.8.54-1.84.86-3.04.86-2.34 0-4.32-1.58-5.03-3.7H.96v2.33A9 9 0 0 0 9 18z"/><path fill="#FBBC05" d="M3.97 10.72a5.4 5.4 0 0 1 0-3.44V4.95H.96a9 9 0 0 0 0 8.1l3.01-2.33z"/><path fill="#EA4335" d="M9 3.58c1.32 0 2.5.45 3.44 1.35l2.58-2.59A9 9 0 0 0 .96 4.95l3.01 2.33C4.68 5.16 6.66 3.58 9 3.58z"/></svg>';
+    const gbox = (text, carry) => { const d = $('#google'); if (!d) return; d.innerHTML = inApp() ? '<p class="mute">To log in with Google, open this page in Chrome or Safari. Google doesn\'t allow it inside other apps.</p>' : `<button type="button" class="google">${G}<span>${text}</span></button>`; const b = $('.google', d); if (b) b.onclick = () => { b.disabled = true; toGoogle(carry).catch(() => { b.disabled = false; $('.note2').textContent = 'That did not work. Try again.'; }); }; d.hidden = false; };
+    const offer = (text, carry, more = () => { }) => { if (LS.get('il.google', false)) { gbox(text, carry); more(); } googleOn().then(on => { const d = $('#google'); if (!d) return; if (on && d.hidden) { gbox(text, carry); more(); } else if (!on) d.hidden = true; }); };
     if (me) {
-      page(`${up}<header><h1>Your place is kept</h1><p>Logged in as <b>${esc(me.name)}</b>. Log in with the same name on another phone or computer to see your progress there.</p></header><div class="acct card"><button id="out">Log out</button><button class="plain" id="del">Delete my account</button><p class="note2" role="status"></p></div>`);
+      page(`${up}<header><h1>Your place is kept</h1><p>Logged in as <b>${esc(me.name)}</b>${me.via ? ' with Google' : ''}. Log in the same way on another phone or computer to see your progress there.</p></header><div class="acct card">${me.via ? '' : '<div id="google" hidden></div>'}<button id="out">Log out</button><button class="plain" id="all">Log out on every device</button><button class="plain" id="del">Delete my account</button><p class="note2" role="status"></p></div>${me.via ? '<p class="keepit" id="own" hidden><a class="u" href="#stats">See the visitor numbers</a></p>' : ''}<p class="keepit"><a class="u" href="privacy.html">What we keep, and what we don't</a></p>`);
       const p = $('.note2'); let sure = false;
-      $('#out').onclick = async e => { e.target.disabled = true; p.textContent = 'Syncing first…'; if (await logout()) location.hash = 'home'; else { e.target.disabled = false; p.textContent = 'Could not reach your account, so you are still logged in and nothing is lost. Try again later.'; } };
+      const out = all => async e => { e.target.disabled = true; p.textContent = 'Syncing first…'; if (await logout(all)) location.hash = 'home'; else { e.target.disabled = false; p.textContent = 'Could not reach your account, so you are still logged in and nothing is lost. Try again later.'; } };
+      $('#out').onclick = out(false); $('#all').onclick = out(true);
       $('#del').onclick = async e => { if (!sure) { sure = true; e.target.textContent = 'Yes, delete it'; p.textContent = 'This removes your account and the progress stored in it. The copy in this browser stays.'; return; } e.target.disabled = true; try { await removeAccount(); PAGES.account(); end(); } catch { e.target.disabled = false; p.textContent = 'That did not work. Try again in a minute.'; } };
+      if (!me.via) offer('Move to Google', true, () => $('#google').append(el('<p class="mute">Your progress moves along, and there is no password to lose. Your username account stays until you delete it.</p>')));
+      else token().then(t => call('/rest/v1/rpc/stats', { token: t, body: {} })).then(x => { if (x && $('#own')) $('#own').hidden = false; }).catch(() => { });
       return;
     }
     page(`${up}<header><h1>Keep your place on every device</h1><p>You don't need an account. Your progress is already saved in this browser. Log in only if you want it to follow you to other phones and computers.</p></header>
-    <form class="acct card"><div class="seg" role="group" aria-label="Choose">${[['1', 'New here'], ['0', 'Log in']].map(([v, n]) => `<label><input type="radio" name="mode" value="${v}" ${(v === '1') === fresh ? 'checked' : ''}><span>${n}</span></label>`).join('')}</div>
+    <form class="acct card"><div id="google" hidden></div><div class="seg" role="group" aria-label="Choose">${[['1', 'New here'], ['0', 'Log in']].map(([v, n]) => `<label><input type="radio" name="mode" value="${v}" ${(v === '1') === fresh ? 'checked' : ''}><span>${n}</span></label>`).join('')}</div>
     <label class="field">Username<input name="username" autocomplete="username" autocapitalize="off" spellcheck="false" maxlength="20" required></label><label class="field">Password<input name="password" type="password" autocomplete="${fresh ? 'new-password' : 'current-password'}" maxlength="72" required></label>
-    <button class="go">${fresh ? 'Create account' : 'Log in'}</button><p class="note2" role="status"></p><p class="mute">${fresh ? 'Use a password you don\'t use elsewhere, at least 8 characters, and save it. We don\'t ask for an email, so a lost password can\'t be reset. We keep only your progress and what login needs.' : 'Lost your password? Make a new account in a browser that has your progress, and it moves over.'}</p></form>`);
-    const f = $('form'), p = $('.note2'), name = f.elements.username, pw = f.elements.password;
+    <button class="go">${fresh ? 'Create account' : 'Log in'}</button><p class="note2" role="status"></p><p class="mute">${fresh ? 'Use a password you don\'t use elsewhere, at least 8 characters, and save it. We don\'t ask for an email here, so a lost password can\'t be reset.' : 'Lost your password? Make a new account in a browser that has your progress, and it moves over.'}</p></form><p class="keepit"><a class="u" href="privacy.html">What we keep, and what we don't</a></p>`);
+    const f = $('form'), p = $('.note2'), name = f.elements.username, pw = f.elements.password; p.textContent = oops; oops = '';
+    offer('Continue with Google', false, () => $('#google').append(el('<p class="or"><span>or use a username</span></p>')));
     f.querySelectorAll('[name=mode]').forEach(i => i.onchange = () => { const v = name.value; PAGES.account(i.value === '1'); end(); $('form').elements.username.value = v; $('[name=mode]:checked').focus(); });
     f.onsubmit = async ev => {
       ev.preventDefault(); const n = name.value.trim().toLowerCase(), b = $('.go', f);
@@ -555,11 +629,38 @@ const PAGES = {
       if (pw.value.length < 8) { p.textContent = 'The password needs at least 8 characters.'; return pw.focus(); }
       b.disabled = true; p.textContent = 'One moment…';
       try { await login(n, pw.value, fresh); location.hash = 'home'; }
-      catch (e) { b.disabled = false; p.textContent = { taken: 'That username is taken. Try another one, or log in.', invalid_credentials: 'The username or password is not right.', limit: 'Too many new accounts right now. Try again in an hour.', password: 'Choose a stronger password, at least 8 characters.' }[e.code] || (e.status === 429 ? 'Too many tries. Wait a few minutes.' : 'Login is not available right now. Your progress is still saved in this browser.'); }
+      catch (e) { b.disabled = false; p.textContent = { taken: 'That username is taken. Try another one, or log in.', invalid_credentials: 'The username or password is not right.', limit: 'Too many new accounts right now. Try again in an hour.', password: 'Choose a stronger password, at least 8 characters.', leaked: 'That password is easy to guess, or it was in a data leak on another site. Choose a different one.' }[e.code] || (e.status === 429 ? 'Too many tries. Wait a few minutes.' : 'Login is not available right now. Your progress is still saved in this browser.'); }
     };
+  },
+  /* the numbers, for the owner of the site only: the server gives them to no one else */
+  async stats(span = 'all') {
+    const up = `<a class="up" href="#account">${icon('back')}Your account</a>`, day = iso(new Date(Date.now() - ({ week: 6, month: 29 }[span] || 0) * DAY)); let S = null, fail = false;
+    page(`${up}<header><h1>Visitor numbers</h1><p class="mute">Loading…</p></header>`);
+    try { if (me?.via) S = await call('/rest/v1/rpc/stats', { token: await token(), body: span === 'all' ? {} : { since: day } }); } catch { fail = true; }
+    if (route() !== 'stats') return;
+    if (!S) { page(`${up}<header><h1>Nothing to see here</h1><p>${fail ? 'The numbers could not be loaded. Try again in a minute.' : 'This page is only for the owner of the site.'}</p></header>`); return end(); }
+    LS.set('il.nocount', true);                                                               // the owner's own visits would spoil the numbers
+    const n = (e, v) => S.totals.filter(x => x[0] === e && (v === undefined || x[1] === v)).reduce((a, x) => a + x[2], 0), top = (e, k = 8) => S.totals.filter(x => x[0] === e).slice(0, k), share = (a, b) => b ? ` (${Math.round(100 * a / b)}%)` : '';
+    const people = n('visitor'), right = n('right'), hours = n('minutes') / 60, acc = Object.values(S.accounts).reduce((a, b) => a + b, 0), land = c => { try { return new Intl.DisplayNames('en', { type: 'region' }).of(c); } catch { return c; } };
+    const table = (head, rows) => rows.length ? `<div class="scroll"><table class="res"><thead><tr>${head.map((h, i) => `<th${i ? ' class="n"' : ''}>${h}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${r.map((x, i) => `<td${i ? ' class="n"' : ''}>${typeof x === 'number' ? nf(x) : esc(x)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` : '<p class="mute">Nothing yet.</p>';
+    const by = {}; S.days.forEach(([d, e, k]) => (by[d] ||= {})[e] = k);
+    const says = i => i.startsWith('real-') ? REAL[i.slice(5).split('.')[0]]?.qs[parseInt(i.split('.')[1])]?.t || i : E[i] ? `${E[i].l.t}, question ${+i.split('.')[1].split('@')[0] + 1}` : i;
+    page(`${up}<header class="nums"><h1>Visitor numbers</h1><p>${S.first ? `Counted since ${dmy(new Date(S.first + 'T12:00'), { day: 'numeric', month: 'long', year: 'numeric' })}.` : 'Nothing counted yet.'} Your own visits in this browser are left out from now on. Someone who uses a phone and a computer counts as two, and people whose browser asks not to be counted are missing.</p></header>
+    <div class="seg" role="group" aria-label="Period">${[['all', 'All time'], ['month', '30 days'], ['week', '7 days']].map(([v, t]) => `<label><input type="radio" name="span" value="${v}" ${v === span ? 'checked' : ''}><span>${t}</span></label>`).join('')}</div>
+    <section><h2>In one sentence</h2><p>${nf(people)} ${people === 1 ? 'visitor' : 'visitors'} from ${top('country', 300).length} ${top('country', 300).length === 1 ? 'country' : 'countries'} opened the site, ${nf(n('milestone', 'answered'))} started learning, and together they got ${nf(right)} answers right in ${nf(hours, 1)} hours.</p></section>
+    <section><h2>How far people get</h2>${table(['Step', 'People'], [['Opened the site', people], ['Came back on another day', n('return')], ['Answered a question', n('milestone', 'answered')], ['Wrote a working SQL query', n('milestone', 'query')], ['Finished a lesson', n('milestone', 'lesson')], ['Finished 5 lessons', n('milestone', 'lessons5')], ['Finished 10 lessons', n('milestone', 'lessons10')], ['Practised on 3 days', n('milestone', 'days3')], ['Practised on 7 days', n('milestone', 'days7')], ['Solved a question on real data', n('milestone', 'real')], ...TRACKS.map(t => ['Finished ' + t.name, n('milestone', 'book-' + t.id)])].map(([a, b], i) => [a, i ? `${nf(b)}${share(b, people)}` : b]))}</section>
+    <section><h2>Work done</h2>${table(['What', 'Number'], [['Right answers', right], ['Wrong tries', n('wrong')], ['SQL queries right', n('right', 'sql')], ['Formulas right', n('right', 'sheet')], ['Lessons finished', n('finish')], ['Hours on the site', +hours.toFixed(1)], ['Accounts made', acc], ['Of those, with Google', S.accounts.google || 0]])}</section>
+    <section><h2>Day by day</h2>${table(['Day', 'People', 'New', 'Right answers', 'Hours'], Object.keys(by).sort().reverse().slice(0, 30).map(d => [dmy(new Date(d + 'T12:00'), { day: 'numeric', month: 'short' }), by[d].active || 0, by[d].visitor || 0, by[d].right || 0, +((by[d].minutes || 0) / 60).toFixed(1)]))}</section>
+    <section><h2>Where they come from</h2>${table(['Link', 'People', 'Started learning'], top('source', 20).map(x => [x[1], x[2], n('learner-from', x[1])]))}<p class="mute">Add <code>?from=</code> and a name to a link to follow it, such as <code>data-reps.pages.dev/?from=reddit-learnsql</code>.</p></section>
+    <section><h2>Countries</h2>${table(['Country', 'People'], top('country', 15).map(x => [land(x[1]), x[2]]))}</section>
+    <section><h2>Devices and types of SQL</h2>${table(['Device', 'People'], top('device').map(x => [x[1], x[2]]))}${table(['Type of SQL', 'People'], top('type').map(x => [Engines.TYPES[x[1]]?.name || x[1], x[2]]))}</section>
+    <section><h2>Lessons</h2>${table(['Lesson', 'Started', 'Finished'], top('start', 60).map(x => [L[x[1]]?.t || x[1], x[2], n('finish', x[1])]))}</section>
+    <section><h2>Questions people get wrong most</h2>${table(['Question', 'Wrong tries'], top('miss', 15).map(x => [says(x[1]), x[2]]))}</section>
+    <section><h2>Problems</h2>${table(['Where', 'Times'], top('trouble').map(x => [x[1], x[2]]))}</section>`);
+    app.querySelectorAll('[name=span]').forEach(i => i.onchange = () => PAGES.stats(i.value)); end();
   }
 };
-const end = () => app.append(el(`<footer class="end"><p class="sync" role="status">${esc(syncText)}</p><p>Made by Aayan Nadeem, built with AI tools. All data in the lessons is made up. The <a class="u" href="#real">real datasets</a> name their sources.</p></footer>`));
+const end = () => app.append(el(`<footer class="end"><p class="sync" role="status">${esc(syncText)}</p><p>Made by Aayan Nadeem, built with AI tools. All data in the lessons is made up. The <a class="u" href="#real">real datasets</a> name their sources. <a class="u" href="privacy.html">Privacy</a></p></footer>`));
 /* real data: progress is kept for each type of SQL, like in the lessons */
 const REALS = Object.keys(REAL), sum = a => a.reduce((x, y) => x + y, 0), realId = (k, i, t) => `real-${k}.${i}${TAG[t] ? '@' + TAG[t] : ''}`;
 const realDid = (k, i) => typesOn().some(t => sc(realId(k, i, t))), realDone = k => REAL[k].qs.filter((_, i) => realDid(k, i)).length;
@@ -584,9 +685,12 @@ function render(stay) {
   const r = route(), m = /^(lesson|track|real|query)-(.+)$/.exec(r), y = scrollY, tab = /^(real|next|tools|query)/.test(r) ? 'practice' : m ? 'home' : r;
   if (!isFocus(r)) { from = r; document.body.classList.remove('focus'); }
   $('#nav').innerHTML = NAV.map(([h, t]) => `<a href="#${h}" ${h === tab ? 'aria-current="page"' : ''}>${t}</a>`).join(''); $('.in-link').textContent = me ? me.name : 'Log in';
-  if (m) PAGES[m[1]](m[2]); else (/^(plan|practice|progress|review|query|account|tools|types|real|next)$/.test(r) ? PAGES[r] : PAGES.home)();
-  if (!isFocus(r)) end();
+  if (m) PAGES[m[1]](m[2]); else (/^(plan|practice|progress|review|query|account|tools|types|real|next|stats)$/.test(r) ? PAGES[r] : PAGES.home)();
+  if (!isFocus(r) && r !== 'stats') end();
   scrollTo({ top: stay ? y : 0 });
+  if (!stay) Count.add('page', (m ? m[1] : r).replace(/[^a-z]/g, '').slice(0, 10) || 'home');
 }
-addEventListener('hashchange', () => render()); connect(); render();
+addEventListener('hashchange', () => render());
+addEventListener('pageshow', e => e.persisted && route() === 'account' && render(true));       // back from Google with the back button
+(async () => { await fromGoogle(); Count.start(); connect(); render(); marks(); })();
 }

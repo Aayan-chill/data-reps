@@ -23,6 +23,8 @@ A free website for learning SQL, Google Sheets and Excel by doing. It's for peop
 - **Real data** loads only when you open it. [`site/data/README.txt`](site/data/README.txt) says where it comes from and what was left out, and `tools/make-data.py` makes the files.
 - **Spreadsheet formulas** run on a small formula engine written for this site.
 - **Progress** is saved in the browser. Logging in is optional and only makes progress follow you to other devices. It uses Supabase, with row-level security so that each account can read only its own progress.
+- **Login** is with Google (OAuth with PKCE, through Supabase, so the site never sees the Google password) or with a username and password. New passwords are checked against known leaks, and sign-ups are rate-limited.
+- **Visitor numbers** are daily totals without any id, name or address: see `Count` in `site/app.js`, `track()` in `supabase/migrations/` and the [privacy page](https://data-reps.pages.dev/privacy). They can be switched off there, and "Do Not Track" is respected.
 - **The site** is plain HTML, CSS and JavaScript with no build step, hosted on Cloudflare Pages. A push to `main` publishes it.
 
 ## Run it yourself

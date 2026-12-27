@@ -4,8 +4,18 @@ import { createClient } from 'npm:@supabase/supabase-js@2';
 
 const secret = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
 const db = createClient(Deno.env.get('SUPABASE_URL')!, secret, { auth: { persistSession: false } });
-const headers = { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, apikey, content-type', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
-const reply = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers });
+// only our own pages may call this from a browser
+const ours = (o: string) => /^https:\/\/([a-z0-9-]+\.)?data-reps\.pages\.dev$/.test(o) ? o : 'https://data-reps.pages.dev';
+const base = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'Vary': 'Origin', 'Access-Control-Allow-Headers': 'authorization, apikey, content-type', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
+
+// Is this password in a known leak? Only the first 5 letters of its fingerprint leave this server (haveibeenpwned.com).
+async function leaked(password: string) {
+  const h = [...new Uint8Array(await crypto.subtle.digest('SHA-1', new TextEncoder().encode(password)))].map((b) => b.toString(16).padStart(2, '0')).join('').toUpperCase();
+  try {
+    const r = await fetch('https://api.pwnedpasswords.com/range/' + h.slice(0, 5), { headers: { 'Add-Padding': 'true' }, signal: AbortSignal.timeout(3000) });
+    return r.ok && (await r.text()).split('\n').some((l) => { const [end, n] = l.trim().split(':'); return end === h.slice(5) && +n > 0; });
+  } catch { return false; }
+}
 
 async function hash(text: string) {
   const h = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(secret + text));
@@ -13,6 +23,8 @@ async function hash(text: string) {
 }
 
 Deno.serve(async (req) => {
+  const headers = { ...base, 'Access-Control-Allow-Origin': ours(req.headers.get('origin') ?? '') };
+  const reply = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers });
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers });
   if (req.method !== 'POST') return reply(405, { error: 'method' });
   let body: Record<string, unknown>;
@@ -29,6 +41,7 @@ Deno.serve(async (req) => {
     if ((mine.count ?? 0) >= 20 || (all.count ?? 0) >= 300) return reply(429, { error: 'limit' });
     await db.from('signup_hits').insert({ who });
     await db.from('signup_hits').delete().lt('at', new Date(Date.now() - 864e5).toISOString());
+    if (password.toLowerCase().includes(name) || await leaked(password)) return reply(400, { error: 'leaked' });
     const { error } = await db.auth.admin.createUser({ email: `${name}@data-reps.invalid`, password, email_confirm: true });
     if (error) return error.code === 'email_exists' ? reply(409, { error: 'taken' }) : error.code === 'weak_password' ? reply(400, { error: 'password' }) : (console.error(error), reply(500, { error: 'failed' }));
     return reply(200, { ok: true });

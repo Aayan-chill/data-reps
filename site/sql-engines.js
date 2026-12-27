@@ -43,7 +43,7 @@ const Engines = (() => {
       return { version: db.version, run: (set, q) => db.run(space(set), q), add: async set => db.add([`CREATE DATABASE ${space(set)}`, `USE ${space(set)}`, ...await RealDB.script(set, 'mysql')]), stop: db.stop };
     }
   };
-  const here = new Set(), get = t => open[t] ||= make[t]().catch(e => { delete open[t]; console.warn(t, e); throw lost(t); });
+  const here = new Set(), get = t => open[t] ||= make[t]().catch(e => { delete open[t]; console.warn(t, e); dispatchEvent(new CustomEvent('trouble', { detail: t })); throw lost(t); });
   async function run(t, set, q) {
     const k = key(t, set), db = await get(k), stop = () => { db.stop(); delete open[k]; here.forEach(x => x.startsWith(k) && here.delete(x)); };
     if (real(set)) await ((db.sets ||= {})[set] ||= timed(db.add(set), 90000, stop, 'slow').then(() => here.add(k + set), e => { console.warn(set, e); stop(); throw lost(t); }));
